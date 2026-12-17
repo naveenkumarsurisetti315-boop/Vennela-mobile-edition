@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://generativelanguage.googleapis.com; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none';" />
+  <title>V.E.N.N.E.L.A</title>
+  <style>
+    :root {
+      --bg:#020100; --panel:rgba(14,8,2,.84); --amber:#ff8c1a; --gold:#ffd27d;
+      --line:rgba(255,152,36,.36); --dim:rgba(255,152,36,.15); --txt:#fff3df; --mut:#b8864c; --err:#ff5252; --ok:#6bffa8;
+    }
+    body[data-mood="PLAYFUL"] { --amber:#ff621a; --gold:#ffe082; --line:rgba(255,115,40,.42); }
+    body[data-mood="COMFORT"] { --amber:#e69b48; --gold:#ffe8c8; --line:rgba(230,155,72,.38); }
+    body.proto-stealth { filter:brightness(.78) saturate(.72); }
+    body.proto-alert { --amber:#ff3b30; --gold:#ff9f8e; --line:rgba(255,65,50,.55); }
+    * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+    html,body { min-height:100%; background:var(--bg); color:var(--txt); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; overflow-x:hidden; }
+    body { background:radial-gradient(circle at 50% 26%,rgba(255,120,0,.16),transparent 54%),linear-gradient(180deg,#040200,#000); padding:9px; }
+    .wrap { max-width:660px; margin:0 auto; display:flex; flex-direction:column; gap:8px; }
+    .top { border:1px solid var(--line); background:linear-gradient(90deg,rgba(255,140,26,.18),rgba(24,12,3,.9) 65%,rgba(255,140,26,.2)); padding:8px 10px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; position:relative; }
+    .top::after { content:""; position:absolute; left:0; bottom:-2px; width:40%; height:2px; background:var(--gold); box-shadow:0 0 10px var(--amber); }
+    .brand { font-size:.98rem; letter-spacing:.26em; font-weight:700; color:var(--gold); text-shadow:0 0 12px rgba(255,145,0,.7); }
+    .acts { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+    .pill,.btn { background:rgba(255,140,26,.11); border:1px solid var(--line); color:var(--gold); font-family:inherit; font-size:.66rem; letter-spacing:.08em; padding:5px 8px; cursor:pointer; text-transform:uppercase; }
+    .pill.on,.btn.pri { background:linear-gradient(180deg,#ffb347,#ff7b00); color:#160800; font-weight:700; border-color:var(--gold); }
+    .btn.rec { background:rgba(255,60,30,.36); border-color:#ff6b4a; color:#fff; }
+    .btn.red { border-color:rgba(255,82,82,.55); color:var(--err); background:rgba(255,60,60,.1); }
+    .drawer { display:none; border:1px solid var(--line); background:var(--panel); padding:9px; flex-direction:column; gap:7px; }
+    .drawer.open { display:flex; }
+    .krow { display:grid; grid-template-columns:1fr auto; gap:6px; }
+    input,select,textarea { background:rgba(6,3,0,.94); border:1px solid var(--line); color:var(--txt); font-family:inherit; font-size:.8rem; padding:8px 9px; outline:none; }
+    input:focus,select:focus,textarea:focus { border-color:var(--gold); box-shadow:0 0 10px rgba(255,140,26,.3); }
+    .khint { display:flex; justify-content:space-between; align-items:center; font-size:.66rem; color:var(--mut); }
+    .tabs { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); background:var(--panel); }
+    .tabs button { background:transparent; border:none; border-right:1px solid var(--line); color:var(--mut); font-family:inherit; font-size:.7rem; font-weight:700; letter-spacing:.14em; padding:8px; cursor:pointer; }
+    .tabs button:last-child { border-right:none; }
+    .tabs button.on { background:rgba(255,140,26,.2); color:var(--gold); border-bottom:2px solid var(--gold); }
+    .view { display:none; flex-direction:column; gap:8px; }
+    .view.on { display:flex; }
+    .stage { position:relative; border:1px solid var(--dim); background:radial-gradient(circle at 50% 50%,rgba(72,28,0,.25),rgba(4,2,0,.95) 70%); padding:10px 8px 32px; display:flex; flex-direction:column; align-items:center; overflow:hidden; }
+    .br { position:absolute; width:22px; height:22px; border-color:rgba(255,165,50,.55); pointer-events:none; }
+    .tl { top:7px; left:7px; border-top:1.5px solid; border-left:1.5px solid; }
+    .tr { top:7px; right:7px; border-top:1.5px solid; border-right:1.5px solid; }
+    .bl { bottom:7px; left:7px; border-bottom:1.5px solid; border-left:1.5px solid; }
+    .br2 { bottom:7px; right:7px; border-bottom:1.5px solid; border-right:1.5px solid; }
+    .rail-r { position:absolute; right:11px; top:38px; bottom:58px; width:3px; background:linear-gradient(180deg,transparent,rgba(255,155,40,.6) 22%,rgba(255,155,40,.14) 60%,rgba(255,155,40,.65) 88%,transparent); pointer-events:none; }
+    .beam-l { position:absolute; left:0; top:32%; width:20%; height:3px; background:linear-gradient(90deg,rgba(255,160,45,.7),transparent); pointer-events:none; }
+    #neuralCore { width:min(82vw,295px); height:min(82vw,295px); display:block; cursor:pointer; }
+    .readout { position:absolute; bottom:9px; left:13px; font-size:.63rem; letter-spacing:.15em; color:var(--gold); text-shadow:0 0 8px rgba(255,140,26,.6); }
+    #miniGyro { position:absolute; right:10px; bottom:7px; width:46px; height:46px; pointer-events:none; }
+    .meter { height:4px; background:linear-gradient(90deg,rgba(255,140,26,.55),rgba(255,210,125,.9) 38%,rgba(255,140,26,.15) 40%,rgba(255,140,26,.45)); border:1px solid var(--dim); }
+    .feed { border:1px solid var(--line); background:var(--panel); padding:9px; min-height:150px; max-height:265px; overflow-y:auto; display:flex; flex-direction:column; gap:7px; }
+    .entry { padding:8px 9px; border-left:2px solid var(--amber); background:rgba(255,140,26,.05); }
+    .entry.user { border-left-color:#d8c3a5; background:rgba(255,255,255,.03); }
+    .meta { font-size:.6rem; letter-spacing:.12em; color:var(--mut); margin-bottom:4px; }
+    .raw { white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:.81rem; line-height:1.45; }
+    .mimg { max-width:190px; max-height:140px; border:1px solid var(--line); margin-top:6px; display:block; }
+    .cbox { margin-top:6px; border:1px solid var(--line); background:rgba(5,3,0,.95); }
+    .chd { display:flex; justify-content:space-between; align-items:center; padding:3px 7px; border-bottom:1px solid var(--dim); font-size:.6rem; color:var(--gold); }
+    .cbox pre { padding:8px; overflow-x:auto; font-size:.73rem; line-height:1.4; color:var(--txt); max-height:210px; }
+    .comp { border:1px solid var(--line); background:var(--panel); padding:9px; display:flex; flex-direction:column; gap:7px; }
+    #attBar { display:none; justify-content:space-between; align-items:center; padding:4px 7px; border:1px solid var(--ok); color:var(--ok); font-size:.68rem; }
+    textarea { width:100%; min-height:50px; max-height:110px; resize:none; }
+    .cgrid { display:grid; grid-template-columns:1.4fr 1fr 1fr 1fr; gap:6px; }
+    .box { border:1px solid var(--line); background:var(--panel); padding:9px; display:flex; flex-direction:column; gap:6px; }
+    .bhd { font-size:.68rem; letter-spacing:.14em; color:var(--gold); border-bottom:1px solid var(--dim); padding-bottom:4px; display:flex; justify-content:space-between; }
+    .trow { display:flex; justify-content:space-between; font-size:.73rem; border-bottom:1px dashed var(--dim); padding-bottom:3px; }
+    .trow span:first-child { color:var(--mut); }
+    .litem { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:.74rem; border:1px solid var(--dim); padding:5px 7px; background:rgba(255,140,26,.04); word-break:break-word; }
+    .modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:99; align-items:center; justify-content:center; padding:12px; }
+    .modal.open { display:flex; }
+    .mcard { width:100%; max-width:440px; border:1px solid var(--gold); background:#080400; padding:10px; display:flex; flex-direction:column; gap:8px; }
+    #camVid { width:100%; border:1px solid var(--line); background:#000; }
+  </style>
+</head>
+<body data-mood="PLAYFUL">
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">V.E.N.N.E.L.A</div>
+      <div class="acts">
+        <span class="pill" id="protoBadge">NORMAL</span>
+        <button class="pill" id="moodBadge" type="button">PLAYFUL</button>
+        <button class="pill" id="wakeBtn" type="button">AUTO: OFF</button>
+        <button class="pill" id="keyBtn" type="button">KEY: UNSET</button>
+      </div>
+    </header>
+
+    <section class="drawer" id="keyDrawer">
+      <div class="krow">
+        <input id="apiKey" type="password" placeholder="Paste Gemini API Key (saved locally)" autocomplete="off" />
+        <select id="modelSel"></select>
+      </div>
+      <div class="khint">
+        <span id="keyMsg">Stored privately on this device</span>
+        <button class="pill on" id="saveKeyBtn" type="button">SAVE &amp; HIDE</button>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab-btn on" data-tab="hud" type="button">NEURAL HUD</button>
+      <button class="tab-btn" data-tab="ops" type="button">MEMORY &amp; OPS</button>
+    </nav>
+
+    <div class="view on" id="view-hud">
+      <section class="stage">
+        <div class="br tl"></div><div class="br tr"></div><div class="br bl"></div><div class="br br2"></div>
+        <div class="rail-r"></div><div class="beam-l"></div>
+        <canvas id="neuralCore" title="Tap core to speak"></canvas>
+        <div class="readout" id="coreStatus">MATRIX ONLINE // STANDBY</div>
+        <canvas id="miniGyro" width="92" height="92"></canvas>
+      </section>
+      <div class="meter"></div>
+
+      <main class="feed" id="feed">
+        <div class="entry">
+          <div class="meta">VENNELA // SYSTEM BOOT</div>
+          <pre class="raw">Vennela online. Tap KEY at the top to save your Gemini API key, then message me or tap the golden core to talk.</pre>
+        </div>
+      </main>
+
+      <section class="comp">
+        <div id="attBar"><span id="attLbl">Image ready</span><button class="btn red" id="rmAtt" type="button">X</button></div>
+        <textarea id="prompt" placeholder="Message Vennela..."></textarea>
+        <div class="cgrid">
+          <button class="btn pri" id="sendBtn" type="button">SEND</button>
+          <button class="btn" id="micBtn" type="button">MIC</button>
+          <button class="btn" id="voiceBtn" type="button">VOICE</button>
+          <button class="btn" id="muteBtn" type="button">MUTE</button>
+          <button class="btn" id="imgBtn" type="button">IMAGE</button>
+          <button class="btn" id="camBtn" type="button">SCAN</button>
+          <button class="btn red" id="clrBtn" type="button">CLEAR</button>
+        </div>
+        <input id="imgInp" type="file" accept="image/*" hidden />
+      </section>
+    </div>
+
+    <div class="view" id="view-ops">
+      <section class="box">
+        <div class="bhd"><span>LIVE TELEMETRY</span><span id="tModel">STANDBY</span></div>
+        <div class="trow"><span>TIME</span><span id="tTime">--:--:--</span></div>
+        <div class="trow"><span>NETWORK</span><span id="tNet">ONLINE</span></div>
+        <div class="trow"><span>BATTERY</span><span id="tBat">N/A</span></div>
+        <div class="trow"><span>SPEED</span><span id="tLat">-- ms</span></div>
+      </section>
+      <section class="box"><div class="bhd"><span>LONG-TERM MEMORY</span><span id="memCnt">0</span></div><div id="memList"></div></section>
+      <section class="box"><div class="bhd"><span>TASKS</span><span id="taskCnt">0</span></div><div id="taskList"></div></section>
+      <section class="box"><div class="bhd"><span>TIMERS</span><span id="tmCnt">0</span></div><div id="tmList"></div></section>
+      <section class="box"><div class="bhd"><span>NOTES</span><span id="ntCnt">0</span></div><div id="ntList"></div></section>
+      <section class="box"><div class="bhd"><span>TOOL LOG</span></div><div id="tLog"><div class="litem">Awaiting tool calls...</div></div></section>
+    </div>
+  </div>
+
+  <div class="modal" id="camMod">
+    <div class="mcard">
+      <div class="bhd"><span>OPTICAL SCANNER</span><button class="btn red" id="camCls" type="button">X</button></div>
+      <video id="camVid" autoplay playsinline></video>
+      <button class="btn pri" id="camCap" type="button">CAPTURE FRAME</button>
+    </div>
+  </div>
+
+  <script src="persona.js"></script>
+  <script src="tools.js"></script>
+  <script src="brain.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
