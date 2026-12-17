@@ -46,11 +46,25 @@ window.VENNELA.Brain = (() => {
     }
   }
 
+  function sanitizeContents(history) {
+    const raw = (Array.isArray(history) ? history : [])
+      .filter((h) => h && (h.role === "user" || h.role === "model") && Array.isArray(h.parts) && h.parts.length)
+      .map((h) => ({ role: h.role, parts: h.parts.map((p) => ({ ...p })) }));
+    while (raw.length && raw[0].role === "model") raw.shift();
+    while (raw.length && raw[raw.length - 1].role === "model") raw.pop();
+    const out = [];
+    for (const item of raw) {
+      const prev = out[out.length - 1];
+      if (prev && prev.role === item.role) prev.parts.push(...item.parts);
+      else out.push(item);
+    }
+    return out;
+  }
+
   async function callSingle(model, apiKey, sysPrompt, history, useTools, toolCtx, extSignal) {
     const cleanModel = String(model).replace(/^models\//, "").trim();
     const cleanKey = String(apiKey).replace(/\s+/g, "");
-    const contents = history.map((h) => ({ role: h.role, parts: h.parts.map((p) => ({ ...p })) }));
-    while (contents.length && contents[contents.length - 1].role === "model") contents.pop();
+    const contents = sanitizeContents(history);
 
     const base = "https://generativelanguage.googleapis.com/v1beta/models/";
     const url = base + encodeURIComponent(cleanModel) + ":generateContent?key=" + encodeURIComponent(cleanKey);
@@ -103,8 +117,7 @@ window.VENNELA.Brain = (() => {
     }
     return "Done.";
   }
-
-  async function discoverLive(apiKey, extSignal) {
+    async function discoverLive(apiKey, extSignal) {
     try {
       const cleanKey = String(apiKey).replace(/\s+/g, "");
       const res = await timedFetch(
@@ -125,8 +138,29 @@ window.VENNELA.Brain = (() => {
     }
   }
 
+  function buildFinalPrompt(state, summary) {
+    let sysPrompt = window.VENNELA.Persona.buildSystemPrompt(state.memory, state.tasks, state.notes, summary) || "";
+    const vmFacts = (typeof VennelaMemory !== "undefined" && VennelaMemory.getFacts) ? VennelaMemory.getFacts() : [];
+    const seen = new Set();
+    const allFacts = [];
+    for (const raw of [...(Array.isArray(state.memory) ? state.memory : []), ...vmFacts]) {
+      const clean = String(raw || "").trim();
+      const key = clean.toLowerCase();
+      if (clean && !seen.has(key)) { seen.add(key); allFacts.push(clean); }
+    }
+    const sysLow = sysPrompt.toLowerCase();
+    const extraFacts = allFacts.filter((f) => !sysLow.includes(f.toLowerCase()));
+    if (extraFacts.length) {
+      sysPrompt += `\n\nPermanent Memory (additional saved facts):\n${extraFacts.map((f, i) => `${i + 1}. ${f}`).join("\n")}`;
+    }
+    if (!/\[REMEMBER:/i.test(sysPrompt)) {
+      sysPrompt += "\n\nMEMORY RULE: Whenever the user shares an important personal fact, preference, goal, or asks you to remember something, add [REMEMBER: short clear fact] at the very end of your reply. Only save genuinely useful long-term info, and never repeat facts already saved above.";
+    }
+    return sysPrompt;
+  }
+
   async function ask({ apiKey, preferredModel, userText, history, summary, state, toolCtx, onStatus, signal }) {
-    const sysPrompt = window.VENNELA.Persona.buildSystemPrompt(state.memory, state.tasks, state.notes, summary);
+    const sysPrompt = buildFinalPrompt(state, summary);
     const useTools = Boolean(window.VENNELA.Tools?.needsTools?.(userText));
     const now = Date.now();
     const queue = Array.from(new Set([getLastModel(), preferredModel, ...DEFAULT_MODELS].filter(
