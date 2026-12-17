@@ -110,28 +110,36 @@ MEMORY RULE: When the user shares an important personal fact, preference, or ask
   const K_VMF = "vennela_long_term_facts", K_VMH = "vennela_chat_history";
   const readArr = (k) => { try { const a = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; } };
   const readStr = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
-  const getFacts = () => {
+  const writeJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const dedupe = (arr) => {
     const out = [];
-    for (const f of [...readArr(K_MEM), ...readArr(K_VMF)]) {
+    for (const f of arr) {
       const c = String(f || "").trim();
       if (c && !out.some((x) => x.toLowerCase() === c.toLowerCase())) out.push(c);
     }
     return out;
   };
+  const getFacts = () => dedupe([...readArr(K_MEM), ...readArr(K_VMF)]);
   const getHist = () => {
     const vm = readArr(K_VMH);
     return (vm.length ? vm : readArr(K_HIS)).filter((h) => h && h.role && Array.isArray(h.parts));
   };
+  const addFact = (raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return "empty";
+    const facts = getFacts();
+    if (facts.some((x) => x.toLowerCase() === clean.toLowerCase())) return "dup";
+    facts.push(clean);
+    writeJSON(K_MEM, facts); writeJSON(K_VMF, facts);
+    return "ok";
+  };
   const delFact = (fact) => {
+    const next = getFacts().filter((x) => x.toLowerCase() !== fact.toLowerCase());
     for (const row of document.querySelectorAll("#memList .litem")) {
       const sp = row.querySelector("span"), bt = row.querySelector("button");
-      if (sp && bt && sp.textContent.replace(/^\d+\.\s*/, "").trim().toLowerCase() === fact.toLowerCase()) { bt.click(); return; }
+      if (sp && bt && sp.textContent.replace(/^\d+\.\s*/, "").trim().toLowerCase() === fact.toLowerCase()) { bt.click(); break; }
     }
-    try {
-      const keep = (x) => String(x || "").trim().toLowerCase() !== fact.toLowerCase();
-      localStorage.setItem(K_MEM, JSON.stringify(readArr(K_MEM).filter(keep)));
-      localStorage.setItem(K_VMF, JSON.stringify(readArr(K_VMF).filter(keep)));
-    } catch {}
+    writeJSON(K_MEM, next); writeJSON(K_VMF, next);
   };
   const el = (tag, css, text) => {
     const e = document.createElement(tag);
@@ -161,23 +169,33 @@ MEMORY RULE: When the user shares an important personal fact, preference, or ask
     const tabCss = "flex:1;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,150,20,0.4);font-size:12px;font-weight:600;cursor:pointer;";
     const tFacts = el("button", tabCss, "Facts (0)"), tChat = el("button", tabCss, "Saved Chat (0)");
     tabs.append(tFacts, tChat);
+    const addBar = el("div", "display:flex;gap:6px;padding:10px 14px 0;");
+    const addInp = el("input", "flex:1;min-width:0;padding:7px 10px;border-radius:6px;border:1px solid rgba(255,150,20,0.45);background:#1b140c;color:#f7e9d0;font-size:12.5px;outline:none;");
+    addInp.type = "text"; addInp.placeholder = "Add a permanent fact...";
+    const addBtn = el("button", "padding:7px 12px;border-radius:6px;border:1px solid #ff9614;background:#ff9614;color:#110d08;font-size:12px;font-weight:700;cursor:pointer;", "ADD");
+    addBar.append(addInp, addBtn);
+    const note = el("div", "display:none;padding:6px 14px 0;font-size:11.5px;color:#ffd27d;");
+    const setNote = (msg, err = false) => { note.textContent = msg; note.style.color = err ? "#ff9e9e" : "#ffd27d"; note.style.display = msg ? "block" : "none"; };
     const body = el("div", "padding:12px 14px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:8px;");
-    const foot = el("div", "display:flex;gap:8px;padding:10px 14px;border-top:1px solid rgba(255,150,20,0.25);background:#161008;");
-    const exp = el("button", "flex:1;padding:8px;border-radius:6px;border:1px solid #ff9614;background:#2a1b08;color:#ffd27d;font-size:12px;font-weight:600;cursor:pointer;", "EXPORT BACKUP");
-    foot.append(exp);
+    const foot = el("div", "display:flex;gap:6px;padding:10px 14px;border-top:1px solid rgba(255,150,20,0.25);background:#161008;");
+    const exp = el("button", "flex:1;padding:8px 6px;border-radius:6px;border:1px solid #ff9614;background:#2a1b08;color:#ffd27d;font-size:11.5px;font-weight:600;cursor:pointer;", "EXPORT");
+    const imp = el("button", "flex:1;padding:8px 6px;border-radius:6px;border:1px solid #ff9614;background:#1c140b;color:#ffd27d;font-size:11.5px;font-weight:600;cursor:pointer;", "IMPORT");
+    const fileInp = el("input", "display:none;"); fileInp.type = "file"; fileInp.accept = ".json,application/json";
+    foot.append(exp, imp, fileInp);
     const opsTab = document.querySelector('.tab-btn[data-tab="ops"]');
     if (opsTab) {
-      const goOps = el("button", "flex:1;padding:8px;border-radius:6px;border:1px solid rgba(255,150,20,0.45);background:transparent;color:#f7e9d0;font-size:12px;cursor:pointer;", "OPEN OPS TAB");
+      const goOps = el("button", "flex:1;padding:8px 6px;border-radius:6px;border:1px solid rgba(255,150,20,0.45);background:transparent;color:#f7e9d0;font-size:11.5px;cursor:pointer;", "OPS TAB");
       goOps.onclick = () => { modal.style.display = "none"; opsTab.click(); };
       foot.append(goOps);
     }
-    box.append(head, tabs, body, foot); modal.appendChild(box); document.body.appendChild(modal);
+    box.append(head, tabs, addBar, note, body, foot); modal.appendChild(box); document.body.appendChild(modal);
     let active = "facts";
     function render() {
       const facts = getFacts(), hist = getHist(), sum = readStr(K_SUM);
       tFacts.textContent = `Facts (${facts.length})`; tChat.textContent = `Saved Chat (${hist.length})`;
       tFacts.style.background = active === "facts" ? "#ff9614" : "#1c140b"; tFacts.style.color = active === "facts" ? "#110d08" : "#f7e9d0";
       tChat.style.background = active === "chat" ? "#ff9614" : "#1c140b"; tChat.style.color = active === "chat" ? "#110d08" : "#f7e9d0";
+      addBar.style.display = active === "facts" ? "flex" : "none";
       body.textContent = "";
       if (active === "facts") {
         if (!facts.length) { body.appendChild(el("div", "color:#b9a487;font-size:13px;", "No saved facts yet.")); return; }
@@ -185,7 +203,7 @@ MEMORY RULE: When the user shares an important personal fact, preference, or ask
           const row = el("div", "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:#1b140c;border:1px solid rgba(255,150,20,0.22);font-size:13px;");
           const sp = el("span", "word-break:break-word;", `${i + 1}. ${f}`);
           const d = el("button", "background:#4d1515;color:#ffb4b4;border:1px solid #a83232;border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;flex-shrink:0;", "X");
-          d.onclick = () => { delFact(f); render(); };
+          d.onclick = () => { delFact(f); setNote("Fact deleted."); render(); };
           row.append(sp, d); body.appendChild(row);
         });
       } else {
@@ -199,16 +217,48 @@ MEMORY RULE: When the user shares an important personal fact, preference, or ask
         });
       }
     }
-    btn.onclick = () => { render(); modal.style.display = "flex"; };
+    const handleAdd = () => {
+      const res = addFact(addInp.value);
+      if (res === "empty") return;
+      if (res === "dup") { setNote("That fact is already saved.", true); return; }
+      addInp.value = ""; setNote("Fact saved! Refresh page to use it in the active chat."); render();
+    };
+    addBtn.onclick = handleAdd;
+    addInp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); handleAdd(); } };
+    btn.onclick = () => { setNote(""); render(); modal.style.display = "flex"; };
     cls.onclick = () => { modal.style.display = "none"; };
     modal.onclick = (e) => { if (e.target === modal) modal.style.display = "none"; };
-    tFacts.onclick = () => { active = "facts"; render(); };
-    tChat.onclick = () => { active = "chat"; render(); };
+    tFacts.onclick = () => { active = "facts"; setNote(""); render(); };
+    tChat.onclick = () => { active = "chat"; setNote(""); render(); };
     exp.onclick = () => {
       const data = { facts: getFacts(), history: getHist(), summary: readStr(K_SUM) };
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
       const a = document.createElement("a"); a.href = url; a.download = "vennela-memory.json"; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNote("Backup downloaded.");
+    };
+    imp.onclick = () => fileInp.click();
+    fileInp.onchange = () => {
+      const f = fileInp.files?.[0]; fileInp.value = "";
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const data = JSON.parse(String(r.result || ""));
+          if (!data || typeof data !== "object" || (!Array.isArray(data.facts) && !Array.isArray(data.history) && typeof data.summary !== "string")) {
+            setNote("Invalid backup file format.", true); return;
+          }
+          if (Array.isArray(data.facts)) { const cf = dedupe(data.facts); writeJSON(K_MEM, cf); writeJSON(K_VMF, cf); }
+          if (Array.isArray(data.history)) {
+            const ch = data.history.filter((h) => h && (h.role === "user" || h.role === "model") && Array.isArray(h.parts)).slice(-20);
+            writeJSON(K_HIS, ch); writeJSON(K_VMH, ch);
+          }
+          if (typeof data.summary === "string") { try { localStorage.setItem(K_SUM, data.summary); } catch {} }
+          setNote("Backup imported! Reloading...");
+          setTimeout(() => location.reload(), 700);
+        } catch { setNote("Could not read JSON backup file.", true); }
+      };
+      r.readAsText(f);
     };
   }
   document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", init) : init();
