@@ -1,19 +1,68 @@
 (() => {
   "use strict";
 
-  const K = { API: "VENNELA_API_V6", MEM: "VENNELA_MEM_V6", TSK: "VENNELA_TSK_V6", NTS: "VENNELA_NTS_V6" };
+  const K = {
+    API: "VENNELA_API_V6",
+    MEM: "VENNELA_MEM_V6",
+    TSK: "VENNELA_TSK_V6",
+    NTS: "VENNELA_NTS_V6",
+    HIS: "VENNELA_HIS_V6",
+    SUM: "VENNELA_SUM_V6"
+  };
   const MOODS = ["playful", "focus", "comfort"];
   const $ = (id) => document.getElementById(id);
+  const VM = typeof VennelaMemory !== "undefined" ? VennelaMemory : null;
+
   const loadArr = (k) => { try { const a = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; } };
   const saveArr = (k, a) => { try { localStorage.setItem(k, JSON.stringify(a)); } catch {} };
 
+  const loadMergedMemory = () => {
+    const merged = [...loadArr(K.MEM)];
+    if (VM) {
+      for (const f of VM.getFacts()) {
+        const clean = String(f || "").trim();
+        if (clean && !merged.some((m) => m.toLowerCase() === clean.toLowerCase())) merged.push(clean);
+      }
+      try { VM.importBackup(JSON.stringify({ facts: merged })); } catch {}
+    }
+    saveArr(K.MEM, merged);
+    return merged;
+  };
+
+  const loadSavedHistory = () => {
+    const raw = VM ? VM.getHistory() : loadArr(K.HIS);
+    return Array.isArray(raw) ? raw.filter((h) => h && h.role && Array.isArray(h.parts)) : [];
+  };
+
+  const loadSavedSummary = () => { try { return localStorage.getItem(K.SUM) || ""; } catch { return ""; } };
+  const saveSummary = (s) => { try { localStorage.setItem(K.SUM, s || ""); } catch {} };
+
   const S = {
     mode: "idle", proto: "NORMAL", muted: false, wake: false, busy: false, abort: null,
-    history: [], summary: "", img: null, cam: null, rec: null, actx: null,
+    history: loadSavedHistory(), summary: loadSavedSummary(), img: null, cam: null, rec: null, actx: null,
     model: "", ms: 0, bat: "N/A", timers: [],
-    memory: loadArr(K.MEM), tasks: loadArr(K.TSK), notes: loadArr(K.NTS)
+    memory: loadMergedMemory(), tasks: loadArr(K.TSK), notes: loadArr(K.NTS)
   };
   let resizeCore = () => {};
+
+  function syncMemoryStores() {
+    saveArr(K.MEM, S.memory);
+    if (VM) { try { VM.importBackup(JSON.stringify({ facts: S.memory })); } catch {} }
+  }
+
+  function persistTurn(userText, modelText) {
+    const u = userText || "[Image attached]";
+    const m = modelText || "Done.";
+    if (VM) {
+      VM.addToHistory("user", u);
+      VM.addToHistory("model", m);
+    } else {
+      const h = loadArr(K.HIS);
+      h.push({ role: "user", parts: [{ text: u }] }, { role: "model", parts: [{ text: m }] });
+      saveArr(K.HIS, h.slice(-20));
+    }
+    saveSummary(S.summary);
+  }
 
   function fillModels(active) {
     const sel = $("modelSel");
@@ -76,8 +125,7 @@
     $("protoBadge").textContent = S.proto;
     return S.proto;
   }
-
-  function renderSimple(id, cnt, arr, empty, onDel) {
+    function renderSimple(id, cnt, arr, empty, onDel) {
     const el = $(id); el.textContent = ""; $(cnt).textContent = arr.length;
     if (!arr.length) { const d = document.createElement("div"); d.className = "litem"; d.style.color = "var(--mut)"; d.textContent = empty; el.appendChild(d); return; }
     arr.forEach((txt, i) => {
@@ -87,7 +135,7 @@
       r.append(s, b); el.appendChild(r);
     });
   }
-  const renderMem = () => renderSimple("memList", "memCnt", S.memory, "No saved facts yet.", (i) => { S.memory.splice(i, 1); saveArr(K.MEM, S.memory); renderMem(); });
+  const renderMem = () => renderSimple("memList", "memCnt", S.memory, "No saved facts yet.", (i) => { S.memory.splice(i, 1); syncMemoryStores(); renderMem(); });
   const renderNotes = () => renderSimple("ntList", "ntCnt", S.notes, "No saved notes yet.", (i) => { S.notes.splice(i, 1); saveArr(K.NTS, S.notes); renderNotes(); });
   function renderTasks() {
     const el = $("taskList"); el.textContent = ""; $("taskCnt").textContent = S.tasks.length;
@@ -126,7 +174,7 @@
 
   const toolCtx = {
     state: S, setMoodUI, setProtocol, logTool,
-    saveMemory: () => { saveArr(K.MEM, S.memory); renderMem(); },
+    saveMemory: () => { syncMemoryStores(); renderMem(); },
     saveTasks: () => { saveArr(K.TSK, S.tasks); renderTasks(); },
     saveNotes: () => { saveArr(K.NTS, S.notes); renderNotes(); },
     addTimer: (sec, lbl) => { S.timers.push({ end: Date.now() + sec * 1000, lbl }); renderTimers(); },
@@ -151,7 +199,7 @@
     const meta = document.createElement("div"); meta.className = "meta";
     meta.textContent = `${sender} // ${new Date().toLocaleTimeString([], { hour12: false })}`;
     card.appendChild(meta);
-    const toRaw = window.VENNELA.Persona.toRawText, text = String(raw || "");
+    const toRaw = window.VENNELA?.Persona?.toRawText || ((s) => s), text = String(raw || "");
     const re = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
     let last = 0, m, hasCode = false;
     if (!isUser) {
@@ -183,6 +231,14 @@
     feed.appendChild(card); feed.scrollTop = feed.scrollHeight;
   }
 
+  // Restore previous chat history into the feed on startup
+  if (S.history.length) {
+    S.history.forEach((h) => {
+      const t = h.parts.map((p) => p.text || "").join(" ").trim();
+      if (t) appendMsg(h.role === "user" ? "YOU" : "VENNELA", t, h.role === "user");
+    });
+  }
+
   function pickVoice() {
     if (!("speechSynthesis" in window)) return null;
     const vs = speechSynthesis.getVoices() || [];
@@ -212,7 +268,7 @@
     const done = () => { if (S.mode === "speaking") setStatus("idle"); if (S.wake && !S.busy && !S.muted) setTimeout(() => S.wake && !S.busy && !speechSynthesis.speaking && listen(true), 450); };
     u.onend = done; u.onerror = done;
     speechSynthesis.speak(u);
-          }
+  }
     function syncKey() {
     const k = $("apiKey").value.trim(), ok = k.length > 10;
     $("keyBtn").textContent = ok ? "KEY: ARMED" : "KEY: UNSET";
@@ -263,7 +319,8 @@
     if (!apiKey) { $("keyDrawer").classList.add("open"); const m = "Tap KEY above, paste your Gemini API key, and tap SAVE & HIDE."; appendMsg("VENNELA", m); speak(m); return; }
 
     beep(580, 0.05);
-    const snap = S.history.length;
+    const snapHist = S.history.slice();
+    const snapSum = S.summary;
     S.history.push({ role: "user", parts });
     if (S.history.length > 18) {
       const old = S.history.splice(0, S.history.length - 12);
@@ -282,20 +339,35 @@
       $("tModel").textContent = out.model.replace("gemini-", "").toUpperCase();
       $("tLat").textContent = `${out.ms} ms`;
       fillModels(out.model);
-      S.history.push({ role: "model", parts: [{ text: window.VENNELA.Persona.toRawText(out.text) || "Done." }] });
+
+      const rawOut = out.text || "";
+      const cleanText = VM ? VM.processReply(rawOut) : rawOut;
+      if (VM) {
+        let changed = false;
+        for (const f of VM.getFacts()) {
+          const c = String(f || "").trim();
+          if (c && !S.memory.some((m) => m.toLowerCase() === c.toLowerCase())) { S.memory.push(c); changed = true; }
+        }
+        if (changed) { saveArr(K.MEM, S.memory); renderMem(); }
+      }
+
+      const modelText = window.VENNELA.Persona.toRawText(cleanText) || "Done.";
+      S.history.push({ role: "model", parts: [{ text: modelText }] });
+      persistTurn(text, modelText);
+
       S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle"); beep(860, 0.06, "triangle");
-      appendMsg("VENNELA", out.text); speak(out.text);
+      appendMsg("VENNELA", cleanText); speak(cleanText);
     } catch (err) {
-      S.history.length = snap; S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle");
+      S.history = snapHist; S.summary = snapSum;
+      S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle");
       if (err.name === "AbortError") return;
       if (err.isKey) $("keyDrawer").classList.add("open");
       const msg = `Connection issue: ${err.message || "Unknown error"}`;
       appendMsg("VENNELA", msg);
       speak(err.isKey ? "Your API key looks invalid. Please paste a fresh key." : "I could not connect right now. Check the message on screen.");
     } finally { S.abort = null; }
-  }
-
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  }   
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   function listen(wake = false) {
     if (!SR) { if (!wake) appendMsg("VENNELA", "Voice input requires Chrome."); return; }
     if (S.busy || speechSynthesis?.speaking) return;
@@ -326,7 +398,13 @@
   $("neuralCore").onclick = () => listen(false);
   $("voiceBtn").onclick = () => speak("Hi Naveen, I am Vennela. All five fresh modules are online.");
   $("muteBtn").onclick = () => { S.muted = !S.muted; if (S.muted) speechSynthesis?.cancel(); $("muteBtn").textContent = S.muted ? "UNMUTE" : "MUTE"; if (S.muted && S.mode === "speaking") setStatus("idle"); };
-  $("clrBtn").onclick = () => { S.history = []; S.summary = ""; $("feed").textContent = ""; appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe."); };
+  $("clrBtn").onclick = () => {
+    S.history = []; S.summary = "";
+    if (VM) VM.clearHistory();
+    try { localStorage.removeItem(K.HIS); localStorage.removeItem(K.SUM); } catch {}
+    $("feed").textContent = "";
+    appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe.");
+  };
   if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = pickVoice; }
 
   // 3D Fiery Golden-Amber Neural Sphere & Gyroscope
@@ -405,4 +483,3 @@
   }
   requestAnimationFrame(render);
 })();
-        
