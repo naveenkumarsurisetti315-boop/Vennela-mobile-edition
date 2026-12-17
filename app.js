@@ -212,7 +212,7 @@
     const done = () => { if (S.mode === "speaking") setStatus("idle"); if (S.wake && !S.busy && !S.muted) setTimeout(() => S.wake && !S.busy && !speechSynthesis.speaking && listen(true), 450); };
     u.onend = done; u.onerror = done;
     speechSynthesis.speak(u);
-  }
+          }
     function syncKey() {
     const k = $("apiKey").value.trim(), ok = k.length > 10;
     $("keyBtn").textContent = ok ? "KEY: ARMED" : "KEY: UNSET";
@@ -252,8 +252,7 @@
     const text = (override ?? $("prompt").value).trim();
     if (!text && !S.img) return;
     const apiKey = $("apiKey").value.trim();
-            $("prompt").value = "";
-            
+    if (!override) $("prompt").value = "";
 
     const parts = [];
     if (text) parts.push({ text });
@@ -406,3 +405,4 @@
   }
   requestAnimationFrame(render);
 })();
+        
