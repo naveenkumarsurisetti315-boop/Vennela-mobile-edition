@@ -1,6 +1,9 @@
 window.VENNELA = window.VENNELA || {};
 
 window.VENNELA.Tools = (() => {
+  const MAX_MEMORY = 150;
+  const K_VMF = "vennela_long_term_facts";
+
   const declarations = [
     {
       name: "set_mood",
@@ -13,13 +16,13 @@ window.VENNELA.Tools = (() => {
     },
     {
       name: "manage_memory",
-      description: "Save, list, or delete permanent facts about Naveen.",
+      description: "Save (skipping duplicates), list, or delete permanent facts about Naveen.",
       parameters: {
         type: "OBJECT",
         properties: {
           action: { type: "STRING", enum: ["save", "list", "delete"] },
-          fact: { type: "STRING" },
-          index: { type: "INTEGER" }
+          fact: { type: "STRING", description: "Fact text to save, or text to match when deleting." },
+          index: { type: "INTEGER", description: "1-based index from list when deleting." }
         },
         required: ["action"]
       }
@@ -32,7 +35,7 @@ window.VENNELA.Tools = (() => {
         properties: {
           action: { type: "STRING", enum: ["add", "list", "complete", "delete"] },
           title: { type: "STRING" },
-          index: { type: "INTEGER" }
+          index: { type: "INTEGER", description: "1-based task number from list." }
         },
         required: ["action"]
       }
@@ -45,7 +48,7 @@ window.VENNELA.Tools = (() => {
         properties: {
           action: { type: "STRING", enum: ["add", "list", "delete"] },
           content: { type: "STRING" },
-          index: { type: "INTEGER" }
+          index: { type: "INTEGER", description: "1-based note number from list." }
         },
         required: ["action"]
       }
@@ -139,16 +142,45 @@ window.VENNELA.Tools = (() => {
     if (p !== toks.length || !Number.isFinite(out)) throw new Error("Math error.");
     return Number(out.toPrecision(12));
   }
+    const normalize = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+  function toZeroIdx(raw) {
+    if (raw === undefined || raw === null || raw === "") return -1;
+    const idx = Number(raw) - 1;
+    return Number.isInteger(idx) ? idx : -1;
+  }
+
+  function syncFactsFromStore(S) {
+    if (!Array.isArray(S.memory)) S.memory = [];
+    const extra = (typeof VennelaMemory !== "undefined" && VennelaMemory.getFacts) ? VennelaMemory.getFacts() : [];
+    for (const raw of extra) {
+      const clean = String(raw || "").replace(/\s+/g, " ").trim();
+      if (clean && !S.memory.some((m) => normalize(m) === normalize(clean))) {
+        S.memory.push(clean);
+      }
+    }
+  }
+
+  function removeFromVennelaStore(fact) {
+    try {
+      const arr = JSON.parse(localStorage.getItem(K_VMF) || "[]");
+      if (Array.isArray(arr)) {
+        const target = normalize(fact);
+        localStorage.setItem(K_VMF, JSON.stringify(arr.filter((x) => normalize(x) !== target)));
+      }
+    } catch {}
+  }
 
   function needsTools(text) {
     const s = String(text || "");
     return (
-      /\b(mood|playful|comfort|focus|remember|memory|memories|forget|task|tasks|todo|complete|done|note|notes|timer|alarm|countdown|remind|time|date|clock|battery|telemetry|status|protocol|stealth|alert|normal|calc|calculate|sqrt|sin|cos|tan)\b/i.test(s) ||
+      /\b(mood|playful|comfort|focus|remember|memory|memories|forget|save|store|keep in mind|know about me|call me|my name|my goal|my exam|my birthday|my favorite|my favourite|prefer|i like|i love|i hate|i study|i live|task|tasks|to-?do|complete|done|note|notes|timer|alarm|countdown|remind|time|date|clock|battery|telemetry|status|protocol|stealth|alert|normal|calc|calculate|sqrt|sin|cos|tan|log|ln)\b/i.test(s) ||
       /\d+\s*[+\-*/^%]\s*\d+/.test(s)
     );
   }
 
-  function execute(name, a = {}, ctx) {
+  function execute(name, rawArgs, ctx) {
+    const a = (rawArgs && typeof rawArgs === "object") ? rawArgs : {};
     const S = ctx.state;
     if (name === "set_mood") {
       const m = window.VENNELA.Persona.setMood(a.mood);
@@ -156,31 +188,53 @@ window.VENNELA.Tools = (() => {
       return { ok: true, mood: m };
     }
     if (name === "manage_memory") {
-      if (a.action === "save" && a.fact) {
-        S.memory.push(String(a.fact).slice(0, 220));
-        S.memory = S.memory.slice(-30);
+      syncFactsFromStore(S);
+      if (a.action === "save") {
+        const fact = String(a.fact || "").replace(/\s+/g, " ").trim().slice(0, 220);
+        if (!fact) return { ok: false, error: "Empty fact" };
+        const existing = S.memory.find((m) => normalize(m) === normalize(fact));
+        if (existing) return { ok: true, alreadySaved: true, saved: existing, count: S.memory.length };
+        S.memory.push(fact);
+        if (S.memory.length > MAX_MEMORY) S.memory = S.memory.slice(-MAX_MEMORY);
         ctx.saveMemory();
-        return { ok: true, saved: a.fact, count: S.memory.length };
+        return { ok: true, saved: fact, count: S.memory.length };
       }
       if (a.action === "delete") {
-        const i = Number(a.index) - 1;
+        const i = toZeroIdx(a.index);
         if (i >= 0 && i < S.memory.length) {
           const rm = S.memory.splice(i, 1)[0];
           ctx.saveMemory();
-          return { ok: true, removed: rm };
+          removeFromVennelaStore(rm);
+          return { ok: true, removed: rm, count: S.memory.length };
         }
-        return { ok: false, error: "Invalid index" };
+        const target = normalize(a.fact);
+        if (target) {
+          let pos = S.memory.findIndex((m) => normalize(m) === target);
+          if (pos === -1 && target.length >= 3) {
+            pos = S.memory.findIndex((m) => normalize(m).includes(target));
+          }
+          if (pos !== -1) {
+            const rm = S.memory.splice(pos, 1)[0];
+            ctx.saveMemory();
+            removeFromVennelaStore(rm);
+            return { ok: true, removed: rm, count: S.memory.length };
+          }
+        }
+        return { ok: false, error: "Fact not found or invalid index" };
       }
       return { ok: true, memory: S.memory };
     }
     if (name === "manage_tasks") {
-      if (a.action === "add" && a.title) {
-        S.tasks.push({ title: String(a.title).slice(0, 180), done: false });
+      if (!Array.isArray(S.tasks)) S.tasks = [];
+      if (a.action === "add") {
+        const title = String(a.title || "").trim().slice(0, 180);
+        if (!title) return { ok: false, error: "Empty task title" };
+        S.tasks.push({ title, done: false });
         ctx.saveTasks();
-        return { ok: true, added: a.title };
+        return { ok: true, added: title };
       }
       if (a.action === "complete") {
-        const i = Number(a.index) - 1;
+        const i = toZeroIdx(a.index);
         if (i >= 0 && i < S.tasks.length) {
           S.tasks[i].done = true;
           ctx.saveTasks();
@@ -189,7 +243,7 @@ window.VENNELA.Tools = (() => {
         return { ok: false, error: "Invalid task number" };
       }
       if (a.action === "delete") {
-        const i = Number(a.index) - 1;
+        const i = toZeroIdx(a.index);
         if (i >= 0 && i < S.tasks.length) {
           const rm = S.tasks.splice(i, 1)[0];
           ctx.saveTasks();
@@ -200,13 +254,16 @@ window.VENNELA.Tools = (() => {
       return { ok: true, tasks: S.tasks };
     }
     if (name === "manage_notes") {
-      if (a.action === "add" && a.content) {
-        S.notes.push(String(a.content).slice(0, 260));
+      if (!Array.isArray(S.notes)) S.notes = [];
+      if (a.action === "add") {
+        const content = String(a.content || "").trim().slice(0, 260);
+        if (!content) return { ok: false, error: "Empty note" };
+        S.notes.push(content);
         ctx.saveNotes();
-        return { ok: true, added: a.content };
+        return { ok: true, added: content };
       }
       if (a.action === "delete") {
-        const i = Number(a.index) - 1;
+        const i = toZeroIdx(a.index);
         if (i >= 0 && i < S.notes.length) {
           const rm = S.notes.splice(i, 1)[0];
           ctx.saveNotes();
@@ -218,7 +275,7 @@ window.VENNELA.Tools = (() => {
     }
     if (name === "set_timer") {
       const sec = Math.max(1, Math.min(86400, parseInt(a.seconds, 10) || 0));
-      const lbl = String(a.label || "Timer").slice(0, 60);
+      const lbl = String(a.label || "Timer").trim().slice(0, 60) || "Timer";
       ctx.addTimer(sec, lbl);
       return { ok: true, seconds: sec, label: lbl };
     }
@@ -237,4 +294,3 @@ window.VENNELA.Tools = (() => {
 
   return { declarations, needsTools, execute };
 })();
-                           
