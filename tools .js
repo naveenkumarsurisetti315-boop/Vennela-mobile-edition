@@ -84,6 +84,10 @@ window.VENNELA.Tools = (() => {
       }
     },
     {
+      name: "daily_briefing",
+      description: "Jarvis-style briefing: today's date and time, battery, open tasks, running timers, note and memory counts."
+    },
+    {
       name: "get_telemetry",
       description: "Return live time, network, battery, active model, timers, tasks, notes, and memory count."
     }
@@ -174,7 +178,7 @@ window.VENNELA.Tools = (() => {
   function needsTools(text) {
     const s = String(text || "");
     return (
-      /\b(mood|playful|comfort|focus|remember|memory|memories|forget|save|store|keep in mind|know about me|call me|my name|my goal|my exam|my birthday|my favorite|my favourite|prefer|i like|i love|i hate|i study|i live|task|tasks|to-?do|complete|done|note|notes|timer|alarm|countdown|remind|time|date|clock|battery|telemetry|status|protocol|stealth|alert|normal|calc|calculate|sqrt|sin|cos|tan|log|ln)\b/i.test(s) ||
+      /\b(briefing|brief|agenda|morning|sitrep|mood|playful|comfort|focus|remember|memory|memories|forget|save|store|keep in mind|know about me|call me|my name|my goal|my exam|my birthday|my favorite|my favourite|prefer|i like|i love|i hate|i study|i live|task|tasks|to-?do|complete|done|note|notes|timer|alarm|countdown|remind|time|date|clock|battery|telemetry|status|protocol|stealth|alert|normal|calc|calculate|sqrt|sin|cos|tan|log|ln)\b/i.test(s) ||
       /\d+\s*[+\-*/^%]\s*\d+/.test(s)
     );
   }
@@ -285,6 +289,19 @@ window.VENNELA.Tools = (() => {
     }
     if (name === "set_protocol") {
       return { ok: true, protocol: ctx.setProtocol(a.protocol) };
+    }
+    if (name === "daily_briefing") {
+      const now = new Date();
+      return {
+        ok: true,
+        date: now.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }),
+        time: now.toLocaleTimeString(),
+        battery: S.bat || "N/A",
+        openTasks: (S.tasks || []).filter((x) => !x.done).map((x) => x.title),
+        timers: (S.timers || []).map((x) => ({ label: x.lbl, secondsLeft: Math.max(0, Math.ceil((x.end - Date.now()) / 1000)) })),
+        noteCount: (S.notes || []).length,
+        memoryCount: (S.memory || []).length
+      };
     }
     if (name === "get_telemetry") {
       return { ok: true, ...ctx.getTelemetry() };
