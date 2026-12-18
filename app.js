@@ -246,9 +246,26 @@
     speechSynthesis.speak(u);
   }
 
+  // Voice emotion -> ElevenLabs voice settings (lower stability = more expressive)
+  const EMO_SET = {
+    happy:   { stability: 0.32, similarity_boost: 0.8, style: 0.60 },
+    loving:  { stability: 0.40, similarity_boost: 0.8, style: 0.55 },
+    caring:  { stability: 0.50, similarity_boost: 0.8, style: 0.40 },
+    playful: { stability: 0.28, similarity_boost: 0.75, style: 0.70 },
+    serious: { stability: 0.65, similarity_boost: 0.8, style: 0.20 },
+    soft:    { stability: 0.55, similarity_boost: 0.85, style: 0.35 }
+  };
+  const MOOD_EMO = { playful: "playful", comfort: "caring", focus: "serious" };
+  function emotionOf(raw) {
+    const m = /\[EMO:\s*([a-z]+)\s*\]/i.exec(String(raw || ""));
+    const e = m ? m[1].toLowerCase() : "";
+    return EMO_SET[e] ? e : (MOOD_EMO[window.VENNELA.Persona.mood] || "caring");
+  }
+
   async function speak(raw) {
     if (S.muted) return;
-    const clean = window.VENNELA.Persona.toRawText(String(raw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. ")).slice(0, 700).trim();
+    const emo = emotionOf(raw);
+    const clean = window.VENNELA.Persona.toRawText(String(raw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. ")).slice(0, 900).trim();
     if (!clean) return;
     try { S.rec?.abort(); } catch {}
     stopSpeaking();
@@ -263,13 +280,13 @@
     setStatus("speaking", "ELEVENLABS // GENERATING VOICE");
 
     try {
-      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
+      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
         method: "POST",
         headers: { "xi-api-key": elKey, "Content-Type": "application/json", "Accept": "audio/mpeg" },
         body: JSON.stringify({
           text: clean,
           model_id: "eleven_multilingual_v2",
-          voice_settings: { stability: 0.5, similarity_boost: 0.75 }
+          voice_settings: { ...EMO_SET[emo], use_speaker_boost: true }
         }),
         signal: ctrl.signal
       });
