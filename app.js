@@ -236,15 +236,36 @@
   }
 
   function speakBrowser(clean) {
-    if (S.muted || !("speechSynthesis" in window)) { afterSpeak(); return; }
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(clean);
-    const v = pickVoice(); if (v) u.voice = v;
-    u.pitch = 1.07; u.rate = 1.0;
-    u.onstart = () => { S.speaking = true; setStatus("speaking"); };
-    u.onend = afterSpeak; u.onerror = afterSpeak;
-    speechSynthesis.speak(u);
+  if (S.muted || !("speechSynthesis" in window)) { afterSpeak(); return; }
+  speechSynthesis.cancel();
+
+  const cleanText = String(clean || "").replace(/[*_#`~]/g, "").trim();
+  if (!cleanText) { afterSpeak(); return; }
+
+  const u = new SpeechSynthesisUtterance(cleanText);
+  const voices = speechSynthesis.getVoices();
+
+  const isTelugu = /[\u0C00-\u0C7F]/.test(cleanText);
+  const targetLang = isTelugu ? "te-IN" : "en-IN";
+
+  const preferred =
+    voices.find(v => v.lang === targetLang && /Google|Natural|Online|Female|Neerja|Shruti/i.test(v.name)) ||
+    voices.find(v => v.lang === targetLang) ||
+    voices.find(v => v.lang.startsWith(isTelugu ? "te" : "en-IN")) ||
+    voices.find(v => v.lang.startsWith("en"));
+
+  if (preferred) u.voice = preferred;
+  u.lang = targetLang;
+  u.rate = isTelugu ? 0.98 : 1.02;
+  u.pitch = 1.06;
+
+  u.onstart = () => { S.speaking = true; setStatus("speaking"); };
+  u.onend = afterSpeak;
+  u.onerror = afterSpeak;
+
+  speechSynthesis.speak(u);
   }
+  
 
   // Voice emotion -> ElevenLabs voice settings (lower stability = more expressive)
   const EMO_SET = {
