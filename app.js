@@ -17,6 +17,17 @@
   };
   let resizeCore = () => {};
 
+  // Memory + history persistence (shared with the SAVED modal in memory.js)
+  const K_VMF = "vennela_long_term_facts", K_VMH = "vennela_chat_history", K_SUM = "VENNELA_SUM_V6";
+  const dedupeFacts = (arr) => { const out = []; for (const f of arr) { const c = String(f || "").replace(/\s+/g, " ").trim(); if (c && !out.some((x) => x.toLowerCase() === c.toLowerCase())) out.push(c); } return out; };
+  const syncFacts = () => { S.memory = dedupeFacts([...S.memory, ...loadArr(K_VMF)]); };
+  const saveMem = () => { saveArr(K.MEM, S.memory); saveArr(K_VMF, S.memory); };
+  const persistHistory = () => {
+    const slim = S.history.map((h) => ({ role: h.role, parts: [{ text: h.parts.map((p) => p.text || "").join(" ").trim() || "[image]" }] })).slice(-20);
+    saveArr(K_VMH, slim);
+    try { localStorage.setItem(K_SUM, S.summary || ""); } catch {}
+  };
+
   function fillModels(active) {
     const sel = $("modelSel");
     if (!sel) return;
@@ -88,7 +99,7 @@
       r.append(s, b); el.appendChild(r);
     });
   }
-  const renderMem = () => renderSimple("memList", "memCnt", S.memory, "No saved facts yet.", (i) => { S.memory.splice(i, 1); saveArr(K.MEM, S.memory); renderMem(); });
+  const renderMem = () => renderSimple("memList", "memCnt", S.memory, "No saved facts yet.", (i) => { S.memory.splice(i, 1); saveMem(); renderMem(); });
   const renderNotes = () => renderSimple("ntList", "ntCnt", S.notes, "No saved notes yet.", (i) => { S.notes.splice(i, 1); saveArr(K.NTS, S.notes); renderNotes(); });
   function renderTasks() {
     const el = $("taskList"); el.textContent = ""; $("taskCnt").textContent = S.tasks.length;
@@ -127,7 +138,7 @@
 
   const toolCtx = {
     state: S, setMoodUI, setProtocol, logTool,
-    saveMemory: () => { saveArr(K.MEM, S.memory); renderMem(); },
+    saveMemory: () => { saveMem(); renderMem(); },
     saveTasks: () => { saveArr(K.TSK, S.tasks); renderTasks(); },
     saveNotes: () => { saveArr(K.NTS, S.notes); renderNotes(); },
     addTimer: (sec, lbl) => { S.timers.push({ end: Date.now() + sec * 1000, lbl }); renderTimers(); },
@@ -350,6 +361,14 @@
     if (S.img) { parts.push({ inlineData: { mimeType: S.img.mime, data: S.img.data } }); prevUrl = S.img.url; clearAtt(); }
     appendMsg("YOU", text || "[Image attached]", true, prevUrl);
 
+    const local = !prevUrl ? localCommand(text) : null;
+    if (local) {
+      S.history.push({ role: "user", parts }, { role: "model", parts: [{ text: local.text }] });
+      persistHistory(); appendMsg("VENNELA", local.text); beep(860, 0.06, "triangle");
+      if (local.quiet) setStatus("idle"); else speak(local.text);
+      return;
+    }
+
     if (!apiKey) { $("keyDrawer").classList.add("open"); const m = "Tap KEY above, paste your Gemini API key, and tap SAVE & HIDE."; appendMsg("VENNELA", m); speak(m); return; }
 
     beep(580, 0.05);
@@ -361,6 +380,7 @@
       S.summary = `${S.summary ? S.summary + " | " : ""}${snip}`.slice(-700);
     }
 
+    syncFacts(); renderMem();
     S.abort = new AbortController(); S.busy = true; $("sendBtn").textContent = "STOP";
     try {
       const out = await window.VENNELA.Brain.ask({
@@ -374,6 +394,7 @@
       fillModels(out.model);
       S.history.push({ role: "model", parts: [{ text: window.VENNELA.Persona.toRawText(out.text) || "Done." }] });
       S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle"); beep(860, 0.06, "triangle");
+      captureRemember(out.text); persistHistory();
       appendMsg("VENNELA", out.text); speak(out.text);
     } catch (err) {
       S.history.length = snap; S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle");
@@ -394,9 +415,9 @@
     r.onresult = (e) => {
       const sp = String(e.results?.[0]?.[0]?.transcript || "").trim(); if (!sp) return;
       if (wake) {
-        if (!/\bvennela\b/i.test(sp)) return;
-        const cmd = sp.replace(/.*?\bvennela\b[,:\s]*/i, "").trim();
-        cmd ? send(cmd) : speak("Yes Naveen, I am listening.");
+        if (!WAKE_TEST.test(sp)) return;
+        const cmd = sp.replace(WAKE_STRIP, "").trim();
+        cmd ? send(cmd) : speak(ACKS[Math.floor(Math.random() * ACKS.length)]);
       } else { $("prompt").value = sp; send(sp); }
     };
     r.onerror = () => { if (S.mode === "listening") setStatus("idle"); };
@@ -410,15 +431,63 @@
   if ($("elKey")) $("elKey").oninput = syncKey;
   if ($("elVoice")) $("elVoice").oninput = syncKey;
   $("moodBadge").onclick = () => { const nxt = MOODS[(MOODS.indexOf(window.VENNELA.Persona.mood) + 1) % MOODS.length]; window.VENNELA.Persona.setMood(nxt); setMoodUI(nxt); beep(720, 0.05); };
-  $("wakeBtn").onclick = () => { S.wake = !S.wake; $("wakeBtn").textContent = S.wake ? "AUTO: ON" : "AUTO: OFF"; $("wakeBtn").classList.toggle("on", S.wake); if (S.wake) listen(true); else { try { S.rec?.abort(); } catch {} if (S.mode === "listening") setStatus("idle"); } };
+  $("wakeBtn").onclick = () => { S.wake = !S.wake; $("wakeBtn").textContent = S.wake ? "AUTO: ON" : "AUTO: OFF"; $("wakeBtn").classList.toggle("on", S.wake); if (S.wake) { if (S.muted) listen(true); else speak("Wake word mode active. Say my name whenever you need me."); } else { try { S.rec?.abort(); } catch {} if (S.mode === "listening") setStatus("idle"); } };
   $("sendBtn").onclick = () => send();
   $("prompt").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
   $("micBtn").onclick = () => listen(false);
-  $("neuralCore").onclick = () => listen(false);
-  $("voiceBtn").onclick = () => speak("Hi Naveen, I am Vennela. My natural ElevenLabs voice is online.");
+  $("neuralCore").onclick = () => { if (S.speaking) { stopSpeaking(); return; } listen(false); };
+  $("voiceBtn").onclick = () => speak(greetText());
   $("muteBtn").onclick = () => { S.muted = !S.muted; if (S.muted) stopSpeaking(); $("muteBtn").textContent = S.muted ? "UNMUTE" : "MUTE"; };
-  $("clrBtn").onclick = () => { S.history = []; S.summary = ""; $("feed").textContent = ""; appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe."); };
+  $("clrBtn").onclick = () => { S.history = []; S.summary = ""; try { localStorage.removeItem(K_VMH); localStorage.removeItem(K_SUM); } catch {} $("feed").textContent = ""; appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe."); };
   if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+  // ---- Jarvis layer: wake word, offline commands, greeting, memory tags ----
+  const WAKE_NAMES = "(?:vennela|venela|vanela|vennala|venila|vennella|venella|vannela|bennela|vinela)";
+  const WAKE_TEST = new RegExp("\\b" + WAKE_NAMES + "\\b", "i");
+  const WAKE_STRIP = new RegExp("^.*?\\b" + WAKE_NAMES + "\\b[,:\\s]*", "i");
+  const ACKS = ["Yes Naveen, I'm here.", "At your service, Naveen.", "Listening, Naveen.", "Go ahead, Naveen."];
+
+  function greetText() {
+    const h = new Date().getHours();
+    const part = h < 5 ? "You're up late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+    const open = S.tasks.filter((t) => !t.done).length;
+    return `${part}, Naveen. All systems are online.${open ? ` You have ${open} open task${open > 1 ? "s" : ""}.` : ""}`;
+  }
+
+  function localCommand(raw) {
+    const s = String(raw || "").toLowerCase().replace(/[.,!?]/g, " ").replace(/\s+/g, " ").trim();
+    if (!s) return null;
+    if (/^(stop|stop talking|quiet|be quiet|silence|shut up|enough)$/.test(s)) { stopSpeaking(); return { text: "Standing by.", quiet: true }; }
+    if (/\bstealth (mode|protocol)\b|^(go |switch to )?stealth$/.test(s)) { setProtocol("STEALTH"); return { text: "Stealth protocol engaged. Display dimmed." }; }
+    if (/\bred alert\b|\balert (mode|protocol)\b/.test(s)) { setProtocol("ALERT"); return { text: "Alert protocol engaged. Standing by, Naveen." }; }
+    if (/\b(normal|standard) (mode|protocol)\b|\bstand down\b|\ball clear\b/.test(s)) { setProtocol("NORMAL"); return { text: "Back to normal operations." }; }
+    if (/\bwhat('s| is) the time\b|\bwhat time is it\b|^(the )?time$|\bcurrent time\b/.test(s)) return { text: `It is ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` };
+    if (/\btoday'?s date\b|\bwhat('s| is) (the )?date\b|\bwhat day is it\b/.test(s)) return { text: `Today is ${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}.` };
+    if (/^(run )?(a )?(system )?(diagnostics?|status report|status check|system check|sitrep)$/.test(s)) {
+      const open = S.tasks.filter((t) => !t.done).length;
+      return { text: `All systems nominal. Core ${S.model ? S.model.replace("gemini-", "") : "on standby"}${S.ms ? `, ${S.ms} milliseconds` : ""}. Network ${navigator.onLine ? "online" : "offline"}, battery ${S.bat}. ${open} open task${open === 1 ? "" : "s"}, ${S.memory.length} memories, ${S.timers.length} active timer${S.timers.length === 1 ? "" : "s"}.` };
+    }
+    return null;
+  }
+
+  function captureRemember(raw) {
+    const re = /\[REMEMBER:\s*([^\]]+)\]/gi;
+    let m, added = 0;
+    while ((m = re.exec(String(raw || ""))) !== null) {
+      const fact = m[1].replace(/\s+/g, " ").trim().slice(0, 220);
+      if (fact && !S.memory.some((x) => x.toLowerCase() === fact.toLowerCase())) { S.memory.push(fact); added++; }
+    }
+    if (added) { saveMem(); renderMem(); logTool("memory", `+${added} saved`); }
+  }
+
+  // Startup: merge saved facts, restore last conversation, run boot sequence
+  syncFacts(); renderMem();
+  try { S.summary = localStorage.getItem(K_SUM) || ""; } catch {}
+  const restored = loadArr(K_VMH).filter((h) => h && (h.role === "user" || h.role === "model") && Array.isArray(h.parts) && h.parts.every((p) => p && typeof p.text === "string"));
+  while (restored.length && restored[0].role !== "user") restored.shift();
+  S.history = restored.slice(-12);
+  [`Neural core initialised. ${S.memory.length} memories loaded${S.history.length ? ", previous conversation restored" : ""}.`, greetText()]
+    .forEach((line, i) => setTimeout(() => appendMsg("VENNELA // BOOT", line), 450 * (i + 1)));
 
   // 3D Fiery Golden-Amber Neural Sphere & Gyroscope
   const cv = $("neuralCore"), gv = $("miniGyro"), ctx = cv.getContext("2d"), gctx = gv.getContext("2d");
@@ -496,3 +565,4 @@
   }
   requestAnimationFrame(render);
 })();
+    
