@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://generativelanguage.googleapis.com; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://generativelanguage.googleapis.com https://api.elevenlabs.io; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none';" />
   <title>V.E.N.N.E.L.A</title>
   <style>
     :root {
@@ -91,6 +91,10 @@
         <input id="apiKey" type="password" placeholder="Paste Gemini API Key (saved locally)" autocomplete="off" />
         <select id="modelSel"></select>
       </div>
+      <div class="krow">
+        <input id="elKey" type="password" placeholder="Paste ElevenLabs API Key (natural voice)" autocomplete="off" />
+        <input id="elVoice" type="text" placeholder="Voice ID" autocomplete="off" style="width:118px;" />
+      </div>
       <div class="khint">
         <span id="keyMsg">Stored privately on this device</span>
         <button class="pill on" id="saveKeyBtn" type="button">SAVE &amp; HIDE</button>
@@ -166,4 +170,3 @@
   <script src="app.js"></script>
 </body>
 </html>
-
