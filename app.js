@@ -265,7 +265,7 @@
 
   speechSynthesis.speak(u);
   }
-  
+
 
   // Voice emotion -> ElevenLabs voice settings (lower stability = more expressive)
   const EMO_SET = {
@@ -283,6 +283,88 @@
     return EMO_SET[e] ? e : (MOOD_EMO[window.VENNELA.Persona.mood] || "caring");
   }
 
+  // ---- Voice engines: ElevenLabs (main) -> Gemini TTS (free backup) -> browser voice (last resort) ----
+  const GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+  const GEMINI_VOICE = "Leda"; // young female. Try: Aoede, Kore, Zephyr, Autonoe
+  const EMO_STYLE = {
+    happy:   "warmly and cheerfully, with a smile in your voice",
+    loving:  "in a soft, loving, affectionate tone",
+    caring:  "gently and caringly, calm and reassuring",
+    playful: "playfully and teasingly, light and energetic",
+    serious: "in a clear, focused, serious tone",
+    soft:    "softly and quietly, almost whispering"
+  };
+
+  function pcmToWav(b64, rate) {
+    const bin = atob(b64), len = bin.length;
+    const buf = new ArrayBuffer(44 + len), v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + len, true); w(8, "WAVE"); w(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, "data"); v.setUint32(40, len, true);
+    const u8 = new Uint8Array(buf, 44);
+    for (let i = 0; i < len; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  async function ttsEleven(text, emo, ctrl) {
+    const elKey = ($("elKey")?.value || "").trim();
+    if (!elKey || Date.now() < (S.elOffUntil || 0)) return null;
+    const voiceId = ($("elVoice")?.value.trim()) || DEFAULT_VOICE;
+    setStatus("speaking", "ELEVENLABS // GENERATING VOICE");
+    try {
+      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: { "xi-api-key": elKey, "Content-Type": "application/json", "Accept": "audio/mpeg" },
+        body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", voice_settings: { ...EMO_SET[emo], use_speaker_boost: true } }),
+        signal: ctrl.signal
+      });
+      if (!res.ok) {
+        logTool("ELEVENLABS", res.status === 401 ? "Key rejected / limit reached" : `HTTP ${res.status}`);
+        if ([401, 402, 429].includes(res.status)) S.elOffUntil = Date.now() + 10 * 60 * 1000; // skip for 10 min
+        return null;
+      }
+      return { blob: await res.blob(), label: "ELEVENLABS" };
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      logTool("ELEVENLABS", e.message || "Connection error");
+      return null;
+    }
+  }
+
+  async function ttsGemini(text, emo, ctrl) {
+    const key = ($("apiKey")?.value || "").replace(/\s+/g, "");
+    if (!key) return null;
+    setStatus("speaking", "GEMINI // GENERATING VOICE");
+    const lang = /[\u0C00-\u0C7F]/.test(text) ? " in Telugu" : "";
+    const prompt = `Say${lang} ${EMO_STYLE[emo] || EMO_STYLE.caring}: ${text}`;
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_VOICE } } }
+          }
+        }),
+        signal: ctrl.signal
+      });
+      if (!res.ok) { logTool("GEMINI TTS", `HTTP ${res.status}`); return null; }
+      const data = await res.json();
+      const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
+      if (!part) { logTool("GEMINI TTS", "No audio returned"); return null; }
+      const rate = Number(/rate=(\d+)/.exec(part.inlineData.mimeType || "")?.[1]) || 24000;
+      return { blob: pcmToWav(part.inlineData.data, rate), label: "GEMINI" };
+    } catch (e) {
+      if (e.name === "AbortError") throw e;
+      logTool("GEMINI TTS", e.message || "Connection error");
+      return null;
+    }
+  }
+
   async function speak(raw) {
     if (S.muted) return;
     const emo = emotionOf(raw);
@@ -291,56 +373,36 @@
     try { S.rec?.abort(); } catch {}
     stopSpeaking();
 
-    const elKey = $("elKey")?.value.trim();
-    if (!elKey) return speakBrowser(clean);
-
-    const voiceId = ($("elVoice")?.value.trim()) || DEFAULT_VOICE;
     const ctrl = new AbortController();
     S.ttsAbort = ctrl;
     S.speaking = true;
-    setStatus("speaking", "ELEVENLABS // GENERATING VOICE");
 
     try {
-      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
-        method: "POST",
-        headers: { "xi-api-key": elKey, "Content-Type": "application/json", "Accept": "audio/mpeg" },
-        body: JSON.stringify({
-          text: clean,
-          model_id: "eleven_multilingual_v2",
-          voice_settings: { ...EMO_SET[emo], use_speaker_boost: true }
-        }),
-        signal: ctrl.signal
-      });
-      if (!res.ok) {
-        const errMsg = res.status === 401 ? "Key rejected (check TTS permission)" : `HTTP ${res.status}`;
-        logTool("ELEVENLABS", errMsg);
-        if (S.ttsAbort === ctrl) S.ttsAbort = null;
-        return speakBrowser(clean);
-      }
-      const blob = await res.blob();
+      const out = (await ttsEleven(clean, emo, ctrl)) || (await ttsGemini(clean, emo, ctrl));
       if (ctrl.signal.aborted || S.muted) return;
-      const url = URL.createObjectURL(blob);
+      if (!out) return speakBrowser(clean);
+
+      const url = URL.createObjectURL(out.blob);
       const audio = new Audio(url);
       S.audioUrl = url;
       S.audio = audio;
-      setStatus("speaking", "VOCAL OUTPUT // ELEVENLABS");
+      setStatus("speaking", "VOCAL OUTPUT // " + out.label);
       const finish = () => {
         if (S.audio === audio) S.audio = null;
         if (S.audioUrl === url) { URL.revokeObjectURL(url); S.audioUrl = null; }
         afterSpeak();
       };
       audio.onended = finish;
-      audio.onerror = () => { logTool("ELEVENLABS", "Audio playback failed"); finish(); };
+      audio.onerror = () => { logTool(out.label, "Audio playback failed"); finish(); };
       await audio.play();
     } catch (err) {
       if (err.name === "AbortError") return;
-      logTool("ELEVENLABS", err.message || "Connection error");
+      logTool("VOICE", err.message || "Voice error");
       speakBrowser(clean);
     } finally {
       if (S.ttsAbort === ctrl) S.ttsAbort = null;
     }
   }
-
   function syncKey() {
     const k = $("apiKey").value.trim(), ok = k.length > 10;
     const ek = ($("elKey")?.value || "").trim(), ev = ($("elVoice")?.value || "").trim();
@@ -604,3 +666,5 @@
   requestAnimationFrame(render);
 })();
     
+
+ 
