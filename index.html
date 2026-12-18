@@ -596,7 +596,51 @@
         ctx.beginPath();
         ctx.arc(cx, cy, R * 0.22 * pulse, 0, Math.PI * 2);
         ctx.fill();
+        // 11b. Holographic Vennela 'V' Emblem
+        ctx.save();
+        ctx.translate(cx, cy + R * 0.03);
+        const s = R * (0.27 + Math.sin(t * 4) * 0.012 * (1 + energy));
 
+        ctx.shadowColor = `rgba(${pal.main}, 0.95)`;
+        ctx.shadowBlur = 14 + energy * 10;
+
+        // Main angular V shell
+        ctx.beginPath();
+        ctx.moveTo(-0.82 * s, -0.72 * s);
+        ctx.lineTo(-0.36 * s, -0.72 * s);
+        ctx.lineTo(0, 0.28 * s);
+        ctx.lineTo(0.36 * s, -0.72 * s);
+        ctx.lineTo(0.82 * s, -0.72 * s);
+        ctx.lineTo(0, 0.96 * s);
+        ctx.closePath();
+        ctx.fillStyle = `rgba(${pal.deep}, 0.55)`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${pal.bright}, 0.95)`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Inner glowing energy chevron
+        ctx.beginPath();
+        ctx.moveTo(-0.58 * s, -0.58 * s);
+        ctx.lineTo(0, 0.62 * s);
+        ctx.lineTo(0.58 * s, -0.58 * s);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Side wing accents
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = `rgba(${pal.main}, 0.85)`;
+        [-1, 1].forEach((dir) => {
+          ctx.beginPath();
+          ctx.moveTo(dir * 0.98 * s, -0.42 * s);
+          ctx.lineTo(dir * 0.66 * s, 0.14 * s);
+          ctx.moveTo(dir * 0.86 * s, -0.10 * s);
+          ctx.lineTo(dir * 0.54 * s, 0.42 * s);
+          ctx.stroke();
+        });
+        ctx.restore();
+          
         // 12. Mini 3D Gyroscope HUD (bottom-right)
         gtx.clearRect(0, 0, 96, 96);
         gtx.save();
