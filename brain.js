@@ -8,7 +8,7 @@ window.VENNELA.Brain = (() => {
     "gemini-2.5-flash-lite"
   ];
   const LAST_MODEL_KEY = "VENNELA_LAST_MODEL_V6";
-  const TIMEOUT_MS = 10000;
+  const TIMEOUT_MS = 14000;
   const COOLDOWN_MS = 60000;
 
   const dead = new Set();
@@ -61,6 +61,65 @@ window.VENNELA.Brain = (() => {
     return out;
   }
 
+  // Live SSE streaming for instant first-sentence voice playback
+  async function callStream(model, apiKey, sysPrompt, history, onChunk, extSignal) {
+    const cleanModel = String(model).replace(/^models\//, "").trim();
+    const cleanKey = String(apiKey).replace(/\s+/g, "");
+    const contents = sanitizeContents(history);
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" +
+      encodeURIComponent(cleanModel) + ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(cleanKey);
+
+    const res = await timedFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: sysPrompt }] }, contents })
+    }, TIMEOUT_MS, extSignal);
+
+    if (!res.ok) {
+      const raw = await res.text();
+      let data = {};
+      try { data = JSON.parse(raw); } catch {}
+      const msg = data?.error?.message || raw.replace(/<[^>]+>/g, " ").trim().slice(0, 100) || `HTTP ${res.status}`;
+      const err = new Error(`[${cleanModel}] ${msg}`);
+      err.status = res.status;
+      throw err;
+    }
+
+    if (!res.body?.getReader) throw new Error("Streaming unsupported");
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    let full = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop() || "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const obj = JSON.parse(payload);
+          const parts = obj?.candidates?.[0]?.content?.parts || [];
+          const delta = parts
+            .filter((p) => p && !p.thought && typeof p.text === "string")
+            .map((p) => p.text)
+            .join("");
+          if (delta) {
+            full += delta;
+            onChunk?.(delta, full);
+          }
+        } catch {}
+      }
+    }
+    return full.trim() || "Done.";
+  }
+
+  // Tool-enabled call (supports async tools like Weather, News, Currency, Crypto)
   async function callSingle(model, apiKey, sysPrompt, history, useTools, toolCtx, extSignal) {
     const cleanModel = String(model).replace(/^models\//, "").trim();
     const cleanKey = String(apiKey).replace(/\s+/g, "");
@@ -97,12 +156,12 @@ window.VENNELA.Brain = (() => {
 
       if (calls.length && useTools) {
         contents.push({ role: "model", parts });
-        const responses = calls.map((p) => {
+        const responses = await Promise.all(calls.map(async (p) => {
           const fc = p.functionCall;
-          const out = window.VENNELA.Tools.execute(fc.name, fc.args || {}, toolCtx);
+          const out = await window.VENNELA.Tools.execute(fc.name, fc.args || {}, toolCtx);
           toolCtx.logTool(fc.name, out.ok ? "OK" : (out.error || "ERR"));
           return { functionResponse: { name: fc.name, response: out } };
-        });
+        }));
         contents.push({ role: "user", parts: responses });
         continue;
       }
@@ -117,7 +176,8 @@ window.VENNELA.Brain = (() => {
     }
     return "Done.";
   }
-    async function discoverLive(apiKey, extSignal) {
+
+  async function discoverLive(apiKey, extSignal) {
     try {
       const cleanKey = String(apiKey).replace(/\s+/g, "");
       const res = await timedFetch(
@@ -159,7 +219,7 @@ window.VENNELA.Brain = (() => {
     return sysPrompt;
   }
 
-  async function ask({ apiKey, preferredModel, userText, history, summary, state, toolCtx, onStatus, signal }) {
+  async function ask({ apiKey, preferredModel, userText, history, summary, state, toolCtx, onStatus, onChunk, signal }) {
     const sysPrompt = buildFinalPrompt(state, summary);
     const useTools = Boolean(window.VENNELA.Tools?.needsTools?.(userText));
     const now = Date.now();
@@ -176,9 +236,11 @@ window.VENNELA.Brain = (() => {
         const t0 = performance.now();
         try {
           onStatus?.("thinking", `SYNCING // ${m.replace("gemini-", "").toUpperCase()}`);
-          const text = await callSingle(m, apiKey, sysPrompt, history, useTools, toolCtx, signal);
+          const text = (!useTools && onChunk)
+            ? await callStream(m, apiKey, sysPrompt, history, onChunk, signal)
+            : await callSingle(m, apiKey, sysPrompt, history, useTools, toolCtx, signal);
           cooldown.delete(m);
-          return { text, model: m, ms: Math.round(performance.now() - t0) };
+          return { text, model: m, ms: Math.round(performance.now() - t0), streamed: Boolean(!useTools && onChunk) };
         } catch (err) {
           if (err.name === "AbortError" && signal?.aborted) throw err;
           lastErr = err.message || String(err);
@@ -192,7 +254,7 @@ window.VENNELA.Brain = (() => {
           if (useTools && err.status === 400 && /(tool|function|parameter|schema|signature)/i.test(low)) {
             try {
               const text = await callSingle(m, apiKey, sysPrompt, history, false, toolCtx, signal);
-              return { text, model: m, ms: Math.round(performance.now() - t0) };
+              return { text, model: m, ms: Math.round(performance.now() - t0), streamed: false };
             } catch {}
           }
           if (err.status === 404 || /(no longer available|not found|deprecated)/i.test(low)) dead.add(m);
