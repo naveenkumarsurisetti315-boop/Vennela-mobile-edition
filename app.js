@@ -1,8 +1,7 @@
 (() => {
   "use strict";
 
-  const K = { API: "VENNELA_API_V6", EL_KEY: "VENNELA_EL_KEY_V6", EL_VOICE: "VENNELA_EL_VOICE_V6", MEM: "VENNELA_MEM_V6", TSK: "VENNELA_TSK_V6", NTS: "VENNELA_NTS_V6" };
-  const DEFAULT_VOICE = "21m00Tcm4TlvDq8ikWAM";
+  const K = { API: "VENNELA_API_V6", MEM: "VENNELA_MEM_V6", TSK: "VENNELA_TSK_V6", NTS: "VENNELA_NTS_V6" };
   const MOODS = ["playful", "focus", "comfort"];
   const $ = (id) => document.getElementById(id);
   const loadArr = (k) => { try { const a = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; } };
@@ -17,7 +16,6 @@
   };
   let resizeCore = () => {};
 
-  // Memory + history persistence (shared with the SAVED modal in memory.js)
   const K_VMF = "vennela_long_term_facts", K_VMH = "vennela_chat_history", K_SUM = "VENNELA_SUM_V6";
   const dedupeFacts = (arr) => { const out = []; for (const f of arr) { const c = String(f || "").replace(/\s+/g, " ").trim(); if (c && !out.some((x) => x.toLowerCase() === c.toLowerCase())) out.push(c); } return out; };
   const syncFacts = () => { S.memory = dedupeFacts([...S.memory, ...loadArr(K_VMF)]); };
@@ -41,8 +39,8 @@
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll(".tab-btn").forEach((x) => x.classList.toggle("on", x === b));
-      $("view-hud").classList.toggle("on", b.dataset.tab === "hud");
-      $("view-ops").classList.toggle("on", b.dataset.tab === "ops");
+      $("view-hud")?.classList.toggle("on", b.dataset.tab === "hud");
+      $("view-ops")?.classList.toggle("on", b.dataset.tab === "ops");
       if (b.dataset.tab === "hud") resizeCore();
     };
   });
@@ -70,13 +68,14 @@
       thinking: "SYNAPTIC CORE // SYNCING",
       speaking: "VOCAL OUTPUT // SPEAKING"
     };
-    $("coreStatus").textContent = label || map[mode] || "MATRIX ACTIVE";
-    $("micBtn").classList.toggle("rec", mode === "listening");
+    if ($("coreStatus")) $("coreStatus").textContent = label || map[mode] || "MATRIX ACTIVE";
+    $("micBtn")?.classList.toggle("rec", mode === "listening");
   }
+
   function setMoodUI(m) {
     const up = String(m || "playful").toUpperCase();
     document.body.setAttribute("data-mood", up);
-    $("moodBadge").textContent = up;
+    if ($("moodBadge")) $("moodBadge").textContent = up;
   }
 
   function setProtocol(p) {
@@ -85,12 +84,14 @@
     document.body.classList.remove("proto-stealth", "proto-alert");
     if (S.proto === "STEALTH") document.body.classList.add("proto-stealth");
     if (S.proto === "ALERT") { document.body.classList.add("proto-alert"); beep(240, 0.16, "sawtooth"); }
-    $("protoBadge").textContent = S.proto;
+    if ($("protoBadge")) $("protoBadge").textContent = S.proto;
     return S.proto;
   }
 
   function renderSimple(id, cnt, arr, empty, onDel) {
-  	const el = $(id); el.textContent = ""; $(cnt).textContent = arr.length;
+    const el = $(id); if (!el) return;
+    el.textContent = "";
+    if ($(cnt))$(cnt).textContent = arr.length;
     if (!arr.length) { const d = document.createElement("div"); d.className = "litem"; d.style.color = "var(--mut)"; d.textContent = empty; el.appendChild(d); return; }
     arr.forEach((txt, i) => {
       const r = document.createElement("div"); r.className = "litem";
@@ -101,8 +102,11 @@
   }
   const renderMem = () => renderSimple("memList", "memCnt", S.memory, "No saved facts yet.", (i) => { S.memory.splice(i, 1); saveMem(); renderMem(); });
   const renderNotes = () => renderSimple("ntList", "ntCnt", S.notes, "No saved notes yet.", (i) => { S.notes.splice(i, 1); saveArr(K.NTS, S.notes); renderNotes(); });
+
   function renderTasks() {
-    const el = $("taskList"); el.textContent = ""; $("taskCnt").textContent = S.tasks.length;
+    const el = $("taskList"); if (!el) return;
+    el.textContent = "";
+    if ($("taskCnt")) $("taskCnt").textContent = S.tasks.length;
     if (!S.tasks.length) { const d = document.createElement("div"); d.className = "litem"; d.style.color = "var(--mut)"; d.textContent = "No tasks yet."; el.appendChild(d); return; }
     S.tasks.forEach((t, i) => {
       const r = document.createElement("div"); r.className = "litem";
@@ -115,8 +119,11 @@
       r.append(s, b); el.appendChild(r);
     });
   }
+
   function renderTimers() {
-    const el = $("tmList"); el.textContent = ""; $("tmCnt").textContent = S.timers.length;
+    const el = $("tmList"); if (!el) return;
+    el.textContent = "";
+    if ($("tmCnt")) $("tmCnt").textContent = S.timers.length;
     if (!S.timers.length) { const d = document.createElement("div"); d.className = "litem"; d.style.color = "var(--mut)"; d.textContent = "No active timers."; el.appendChild(d); return; }
     const now = Date.now();
     S.timers.forEach((t) => {
@@ -127,8 +134,9 @@
       r.append(s, v); el.appendChild(r);
     });
   }
+
   function logTool(name, info) {
-    const box = $("tLog");
+    const box = $("tLog"); if (!box) return;
     if (box.firstChild?.textContent === "Awaiting tool calls...") box.textContent = "";
     const d = document.createElement("div"); d.className = "litem";
     d.textContent = `[${new Date().toLocaleTimeString([], { hour12: false })}] ${name}: ${info}`;
@@ -144,8 +152,8 @@
     addTimer: (sec, lbl) => { S.timers.push({ end: Date.now() + sec * 1000, lbl }); renderTimers(); },
     openActionLink: (url, label, autoOpen = true) => {
       if (autoOpen) { try { window.open(url, "_blank", "noopener"); } catch {} }
-      const feed = $("feed"), card = document.createElement("div");
-      card.className = "entry";
+      const feed = $("feed"); if (!feed) return;
+      const card = document.createElement("div"); card.className = "entry";
       const a = document.createElement("a");
       a.href = url; a.target = "_blank"; a.rel = "noopener";
       a.className = "pill on"; a.style.display = "inline-block"; a.style.textDecoration = "none";
@@ -153,13 +161,12 @@
       card.appendChild(a);
       feed.appendChild(card); feed.scrollTop = feed.scrollHeight;
     },
-    getTelemetry: () => ({ time: new Date().toLocaleTimeString(), ...
+    getTelemetry: () => ({ time: new Date().toLocaleTimeString(), online: navigator.onLine, battery: S.bat, model: S.model || "standby", latencyMs: S.ms, mood: window.VENNELA?.Persona?.mood || "playful", protocol: S.proto, timers: S.timers.length, tasks: S.tasks.length, notes: S.notes.length, memories: S.memory.length })
   };
- () => ({ time: new Date().toLocaleTimeString(), online: navigator.onLine, battery: S.bat, model: S.model || "standby", latencyMs: S.ms, mood: window.VENNELA.Persona.mood, protocol: S.proto, timers: S.timers.length, tasks: S.tasks.length, notes: S.notes.length, memories: S.memory.length })
-  };
+
   setInterval(() => {
-    $("tTime").textContent = new Date().toLocaleTimeString([], { hour12: false });
-    $("tNet").textContent = navigator.onLine ? "ONLINE" : "OFFLINE";
+    if ($("tTime")) $("tTime").textContent = new Date().toLocaleTimeString([], { hour12: false });
+    if ($("tNet")) $("tNet").textContent = navigator.onLine ? "ONLINE" : "OFFLINE";
     const now = Date.now(); let hit = false;
     S.timers = S.timers.filter((t) => {
       if (t.end <= now) { hit = true; beep(900, 0.2, "square"); appendMsg("VENNELA // TIMER", `Timer finished: ${t.lbl}.`); speak(`Timer complete, Naveen: ${t.lbl}`); return false; }
@@ -167,21 +174,24 @@
     });
     if (S.timers.length || hit) renderTimers();
   }, 1000);
-  navigator.getBattery?.().then((b) => { const u = () => { S.bat = `${Math.round(b.level * 100)}%${b.charging ? " CHG" : ""}`; $("tBat").textContent = S.bat; }; u(); b.onlevelchange = u; b.onchargingchange = u; }).catch(() => {});
+  navigator.getBattery?.().then((b) => { const u = () => { S.bat = `${Math.round(b.level * 100)}%${b.charging ? " CHG" : ""}`; if ($("tBat")) $("tBat").textContent = S.bat; }; u(); b.onlevelchange = u; b.onchargingchange = u; }).catch(() => {});
+
+  const toRawSafe = (txt) => window.VENNELA?.Persona?.toRawText ? window.VENNELA.Persona.toRawText(txt) : String(txt || "").trim();
 
   function appendMsg(sender, raw, isUser = false, imgUrl = null) {
-    const feed = $("feed"), card = document.createElement("div");
+    const feed = $("feed"); if (!feed) return;
+    const card = document.createElement("div");
     card.className = "entry" + (isUser ? " user" : "");
     const meta = document.createElement("div"); meta.className = "meta";
     meta.textContent = `${sender} // ${new Date().toLocaleTimeString([], { hour12: false })}`;
     card.appendChild(meta);
-    const toRaw = window.VENNELA.Persona.toRawText, text = String(raw || "");
+    const text = String(raw || "");
     const re = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
     let last = 0, m, hasCode = false;
     if (!isUser) {
       while ((m = re.exec(text)) !== null) {
         hasCode = true;
-        if (m.index > last) { const t = toRaw(text.slice(last, m.index)); if (t) { const p = document.createElement("pre"); p.className = "raw"; p.textContent = t; card.appendChild(p); } }
+        if (m.index > last) { const t = toRawSafe(text.slice(last, m.index)); if (t) { const p = document.createElement("pre"); p.className = "raw"; p.textContent = t; card.appendChild(p); } }
         const lang = (m[1] || "code").toLowerCase(), code = m[2].trim();
         const box = document.createElement("div"); box.className = "cbox";
         const hd = document.createElement("div"); hd.className = "chd";
@@ -200,44 +210,39 @@
       }
     }
     if (last < text.length || !hasCode) {
-      const tail = toRaw(hasCode ? text.slice(last) : text);
+      const tail = toRawSafe(hasCode ? text.slice(last) : text);
       if (tail) { const p = document.createElement("pre"); p.className = "raw"; p.textContent = tail; card.appendChild(p); }
     }
     if (imgUrl) { const im = document.createElement("img"); im.className = "mimg"; im.src = imgUrl; card.appendChild(im); }
     feed.appendChild(card); feed.scrollTop = feed.scrollHeight;
   }
+    // ---- Voice Engine (Instant On-Device TTS + Optional Gemini TTS) ----
+  const USE_GEMINI_TTS = false;
+  const K_SYSVOICE = "VENNELA_SYSTEM_VOICE_NAME";
 
-  function pickVoice() {
-    if (!("speechSynthesis" in window)) return null;
-    const vs = speechSynthesis.getVoices() || [];
-    const fem = ["female", "woman", "samantha", "victoria", "karen", "veena", "aria", "jenny", "zira", "neerja", "google uk english female", "google us english"];
-    const mal = ["male", "daniel", "david", "arthur", "prabhat", "rishi", "alex"];
-    let best = null, top = -999;
-    for (const v of vs) {
-      const n = (v.name || "").toLowerCase(), l = (v.lang || "").toLowerCase();
-      let sc = l.startsWith("en-in") ? 28 : l.startsWith("en") ? 20 : 0;
-      if (fem.some((h) => n.includes(h))) sc += 45;
-      if (v.localService) sc += 12;
-      if (mal.some((h) => n.includes(h))) sc -= 60;
-      if (sc > top) { top = sc; best = v; }
-    }
-    return best;
+  const EMO_TUNE = {
+    happy:   { enRate: 1.03, teRate: 0.96, pitch: 1.03 },
+    loving:  { enRate: 0.94, teRate: 0.89, pitch: 0.97 },
+    caring:  { enRate: 0.93, teRate: 0.88, pitch: 0.96 },
+    playful: { enRate: 1.02, teRate: 0.95, pitch: 1.02 },
+    serious: { enRate: 0.98, teRate: 0.93, pitch: 0.94 },
+    soft:    { enRate: 0.88, teRate: 0.84, pitch: 0.93 }
+  };
+
+  const EMO_SET = { happy: 1, loving: 1, caring: 1, playful: 1, serious: 1, soft: 1 };
+  const MOOD_EMO = { playful: "playful", comfort: "caring", focus: "serious" };
+  function emotionOf(raw) {
+    const m = /\[EMO:\s*([a-z]+)\s*\]/i.exec(String(raw || ""));
+    const e = m ? m[1].toLowerCase() : "";
+    return EMO_SET[e] ? e : (MOOD_EMO[window.VENNELA?.Persona?.mood] || "caring");
   }
-
-    const USE_GEMINI_TTS = false; // false = instant voice (~0.1s), true = Gemini AI voice (2-5s wait)
 
   function stopSpeaking() {
     speakBrowser._seq = (speakBrowser._seq || 0) + 1;
     try { S.ttsAbort?.abort(); } catch {}
     S.ttsAbort = null;
-    if (S.audio) {
-      try { S.audio.pause(); S.audio.src = ""; } catch {}
-      S.audio = null;
-    }
-    if (S.audioUrl) {
-      URL.revokeObjectURL(S.audioUrl);
-      S.audioUrl = null;
-    }
+    if (S.audio) { try { S.audio.pause(); S.audio.src = ""; } catch {} S.audio = null; }
+    if (S.audioUrl) { URL.revokeObjectURL(S.audioUrl); S.audioUrl = null; }
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
@@ -251,8 +256,6 @@
     }
   }
 
-  // ---- User-picked Android/browser voice (Settings -> populated once voices load) ----
-  const K_SYSVOICE = "VENNELA_SYSTEM_VOICE_NAME";
   function populateVoicePicker() {
     const sel = $("sysVoiceSel");
     if (!sel || !("speechSynthesis" in window)) return;
@@ -273,15 +276,27 @@
     };
   }
 
-  // Emotion-aware speed & pitch tuning for instant browser speech
-  const EMO_TUNE = {
-    happy:   { enRate: 1.03, teRate: 0.96, pitch: 1.03 },
-    loving:  { enRate: 0.94, teRate: 0.89, pitch: 0.97 },
-    caring:  { enRate: 0.93, teRate: 0.88, pitch: 0.96 },
-    playful: { enRate: 1.02, teRate: 0.95, pitch: 1.02 },
-    serious: { enRate: 0.98, teRate: 0.93, pitch: 0.94 },
-    soft:    { enRate: 0.88, teRate: 0.84, pitch: 0.93 }
-  };
+  function selectVoiceFor(text) {
+    const voices = speechSynthesis.getVoices();
+    const isTelugu = /[\u0C00-\u0C7F]/.test(text);
+    const targetLang = isTelugu ? "te-IN" : "en-IN";
+    const langPrefix = isTelugu ? "te" : "en-IN";
+    const savedName = (() => { try { return localStorage.getItem(K_SYSVOICE) || ""; } catch { return ""; } })();
+    const savedVoice = savedName ? voices.find(v => v.name === savedName) : null;
+    const chosen = savedVoice && (
+      (isTelugu && savedVoice.lang.toLowerCase().startsWith("te")) ||
+      (!isTelugu && !savedVoice.lang.toLowerCase().startsWith("te"))
+    ) ? savedVoice : null;
+
+    const localVoices = voices.filter(v => v.localService);
+    const pick = (list) =>
+      list.find(v => v.lang === targetLang && /Female|Neerja|Shruti|Google/i.test(v.name)) ||
+      list.find(v => v.lang === targetLang) ||
+      list.find(v => v.lang.startsWith(langPrefix));
+
+    const voice = chosen || pick(localVoices) || pick(voices) || localVoices.find(v => v.lang.startsWith("en")) || voices.find(v => v.lang.startsWith("en"));
+    return { voice, isTelugu, lang: chosen ? chosen.lang : targetLang };
+  }
 
   function speakBrowser(clean, emo = "playful") {
     if (S.muted || !("speechSynthesis" in window)) { afterSpeak(); return; }
@@ -291,73 +306,26 @@
     const cleanText = String(clean || "").replace(/[*_#`~]/g, "").trim();
     if (!cleanText) { afterSpeak(); return; }
 
-    const voices = speechSynthesis.getVoices();
-    const isTelugu = /[\u0C00-\u0C7F]/.test(cleanText);
-    const targetLang = isTelugu ? "te-IN" : "en-IN";
-    const langPrefix = isTelugu ? "te" : "en-IN";
-
-    const savedName = (() => { try { return localStorage.getItem(K_SYSVOICE) || ""; } catch { return ""; } })();
-    const savedVoice = savedName ? voices.find(v => v.name === savedName) : null;
-    // Only apply manual dropdown voice if it matches the language (keeps Telugu auto-switching intact)
-    const chosen = savedVoice && (
-      (isTelugu && savedVoice.lang.toLowerCase().startsWith("te")) ||
-      (!isTelugu && !savedVoice.lang.toLowerCase().startsWith("te"))
-    ) ? savedVoice : null;
-
-    // Prefer local on-device voices first for zero network lag
-    const localVoices = voices.filter(v => v.localService);
-    const pickFrom = (list) =>
-      list.find(v => v.lang === targetLang && /Female|Neerja|Shruti|Google/i.test(v.name)) ||
-      list.find(v => v.lang === targetLang) ||
-      list.find(v => v.lang.startsWith(langPrefix));
-
-    const preferred = chosen ||
-      pickFrom(localVoices) ||
-      pickFrom(voices) ||
-      localVoices.find(v => v.lang.startsWith("en")) ||
-      voices.find(v => v.lang.startsWith("en"));
-
+    const { voice, isTelugu, lang } = selectVoiceFor(cleanText);
     const cfg = EMO_TUNE[emo] || EMO_TUNE.playful;
-    const chunks = cleanText
-      .replace(/([.!?।])\s+/g, "$1\n")
-      .split("\n")
-      .map(s => s.trim())
-      .filter(Boolean);
+    const chunks = cleanText.replace(/([.!?।])\s+/g, "$1\n").split("\n").map(s => s.trim()).filter(Boolean);
     if (!chunks.length) { afterSpeak(); return; }
 
     S.speaking = true;
     setStatus("speaking");
-
-    const finish = () => {
-      if (speakBrowser._seq !== seq) return;
-      afterSpeak();
-    };
+    const finish = () => { if (speakBrowser._seq === seq) afterSpeak(); };
 
     chunks.forEach((part, idx) => {
       const u = new SpeechSynthesisUtterance(part);
-      if (preferred) u.voice = preferred;
-      u.lang = chosen ? chosen.lang : targetLang;
+      if (voice) u.voice = voice;
+      u.lang = lang;
       u.rate = isTelugu ? cfg.teRate : cfg.enRate;
       u.pitch = cfg.pitch;
-
-      if (idx === chunks.length - 1) {
-        u.onend = finish;
-        u.onerror = finish;
-      }
+      if (idx === chunks.length - 1) { u.onend = finish; u.onerror = finish; }
       speechSynthesis.speak(u);
     });
   }
 
-  // Valid emotion tags for [EMO: ...] parsing
-  const EMO_SET = { happy: 1, loving: 1, caring: 1, playful: 1, serious: 1, soft: 1 };
-  const MOOD_EMO = { playful: "playful", comfort: "caring", focus: "serious" };
-  function emotionOf(raw) {
-    const m = /\[EMO:\s*([a-z]+)\s*\]/i.exec(String(raw || ""));
-    const e = m ? m[1].toLowerCase() : "";
-    return EMO_SET[e] ? e : (MOOD_EMO[window.VENNELA.Persona.mood] || "caring");
-  }
-
-  // Optional Gemini TTS engine (only runs if USE_GEMINI_TTS = true)
   const GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
   const GEMINI_VOICE = "Leda";
   const EMO_STYLE = {
@@ -402,7 +370,6 @@
         signal: ctrl.signal
       });
       if (!res.ok) {
-        logTool("GEMINI TTS", res.status === 429 ? "Rate limit hit — pausing Gemini voice for 60s" : `HTTP ${res.status}`);
         if (res.status === 429) S.geminiOffUntil = Date.now() + 60 * 1000;
         return null;
       }
@@ -420,37 +387,29 @@
   async function speak(raw) {
     if (S.muted) return;
     const emo = emotionOf(raw);
-    const clean = window.VENNELA.Persona.toRawText(String(raw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. ")).slice(0, 900).trim();
+    const clean = toRawSafe(String(raw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. ")).slice(0, 900).trim();
     if (!clean) return;
     try { S.rec?.abort(); } catch {}
     stopSpeaking();
 
-    if (!USE_GEMINI_TTS) {
-      speakBrowser(clean, emo);
-      return;
-    }
+    if (!USE_GEMINI_TTS) { speakBrowser(clean, emo); return; }
 
     const ctrl = new AbortController();
-    S.ttsAbort = ctrl;
-    S.speaking = true;
-
+    S.ttsAbort = ctrl; S.speaking = true;
     try {
       const out = await ttsGemini(clean, emo, ctrl);
       if (ctrl.signal.aborted || S.muted) return;
       if (!out) return speakBrowser(clean, emo);
-
       const url = URL.createObjectURL(out.blob);
       const audio = new Audio(url);
-      S.audioUrl = url;
-      S.audio = audio;
+      S.audioUrl = url; S.audio = audio;
       setStatus("speaking", "VOCAL OUTPUT // " + out.label);
       const finish = () => {
         if (S.audio === audio) S.audio = null;
         if (S.audioUrl === url) { URL.revokeObjectURL(url); S.audioUrl = null; }
         afterSpeak();
       };
-      audio.onended = finish;
-      audio.onerror = () => { logTool(out.label, "Audio playback failed"); finish(); };
+      audio.onended = finish; audio.onerror = finish;
       await audio.play();
     } catch (err) {
       if (err.name === "AbortError") return;
@@ -460,52 +419,38 @@
     }
   }
 
-  
   function syncKey() {
-    const k = $("apiKey").value.trim(), ok = k.length > 10;
-    const ek = ($("elKey")?.value || "").trim(), ev = ($("elVoice")?.value || "").trim();
-    $("keyBtn").textContent = ok ? "KEY: ARMED" : "KEY: UNSET";
-    $("keyBtn").classList.toggle("on", ok);
-    $("keyMsg").textContent = ok
-      ? (ek ? "Gemini + ElevenLabs saved locally" : "Gemini saved (add ElevenLabs key for natural voice)")
-      : "Paste your Gemini key to activate";
-    if (ok) { try { localStorage.setItem(K.API, k); } catch {} window.VENNELA.Brain.resetHealth(); }
-    try {
-    	if (ek) localStorage.setItem(K.EL_KEY, ek); else localStorage.removeItem(K.EL_KEY);
-    	if (ev) localStorage.setItem(K.EL_VOICE, ev); else localStorage.removeItem(K.EL_VOICE);
-    } catch {}
+    const k = ($("apiKey")?.value || "").trim(), ok = k.length > 10;
+    if ($("keyBtn")) { $("keyBtn").textContent = ok ? "KEY: ARMED" : "KEY: UNSET"; $("keyBtn").classList.toggle("on", ok); }
+    if ($("keyMsg")) $("keyMsg").textContent = ok ? "Gemini saved locally" : "Paste your Gemini key to activate";
+    if (ok) { try { localStorage.setItem(K.API, k); } catch {} window.VENNELA?.Brain?.resetHealth?.(); }
   }
   try {
     const saved = localStorage.getItem(K.API) || localStorage.getItem("VENNELA_GEMINI_API_KEY") || "";
-    if (saved) $("apiKey").value = saved; else $("keyDrawer").classList.add("open");
-    const savedEl = localStorage.getItem(K.EL_KEY) || "";
-    if (savedEl && $("elKey")) $("elKey").value = savedEl;
-    const savedVoice = localStorage.getItem(K.EL_VOICE) || DEFAULT_VOICE;
-    if ($("elVoice")) $("elVoice").value = savedVoice;
+    if (saved && $("apiKey")) $("apiKey").value = saved; else $("keyDrawer")?.classList.add("open");
   } catch {}
   syncKey();
 
-  const setAtt = (mime, data, url, lbl) => { S.img = { mime, data, url }; $("attLbl").textContent = `OPTICAL: ${lbl}`; $("attBar").style.display = "flex"; };
-  const clearAtt = () => { S.img = null; $("attBar").style.display = "none"; $("imgInp").value = ""; };
-  $("imgBtn").onclick = () => $("imgInp").click();
-  $("rmAtt").onclick = clearAtt;
-  $("imgInp").onchange = () => {
+  const setAtt = (mime, data, url, lbl) => { S.img = { mime, data, url }; if ($("attLbl")) $("attLbl").textContent = `OPTICAL: ${lbl}`; if ($("attBar")) $("attBar").style.display = "flex"; };
+  const clearAtt = () => { S.img = null; if ($("attBar")) $("attBar").style.display = "none"; if ($("imgInp")) $("imgInp").value = ""; };
+  if ($("imgBtn")) $("imgBtn").onclick = () => $("imgInp")?.click();
+  if ($("rmAtt")) $("rmAtt").onclick = clearAtt;
+  if ($("imgInp")) $("imgInp").onchange = () => {
     const f = $("imgInp").files?.[0]; if (!f || !f.type.startsWith("image/")) return;
     const r = new FileReader(); r.onload = () => setAtt(f.type, String(r.result).split(",")[1], String(r.result), f.name); r.readAsDataURL(f);
   };
-  const closeCam = () => { S.cam?.getTracks().forEach((t) => t.stop()); S.cam = null; $("camVid").srcObject = null; $("camMod").classList.remove("open"); };
-  $("camBtn").onclick = async () => {
+  const closeCam = () => { S.cam?.getTracks().forEach((t) => t.stop()); S.cam = null; if ($("camVid")) $("camVid").srcObject = null; $("camMod")?.classList.remove("open"); };
+  if ($("camBtn")) $("camBtn").onclick = async () => {
     if (!navigator.mediaDevices?.getUserMedia) return appendMsg("VENNELA", "Camera requires Chrome on localhost or HTTPS.");
     try { S.cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } }); $("camVid").srcObject = S.cam; $("camMod").classList.add("open"); }
     catch (e) { appendMsg("VENNELA", `Camera denied: ${e.message}`); }
   };
-  $("camCls").onclick = closeCam;
-  $("camCap").onclick = () => {
-    const cv = document.createElement("canvas"); cv.width = $("camVid").videoWidth || 640; cv.height = $("camVid").videoHeight || 480;
+  if ($("camCls")) $("camCls").onclick = closeCam;
+  if ($("camCap")) $("camCap").onclick = () => {
+    const cv = document.createElement("canvas"); cv.width = $("camVid").videoWidth \vert{}\vert{} 640; cv.height = $("camVid").videoHeight || 480;
     cv.getContext("2d").drawImage($("camVid"), 0, 0, cv.width, cv.height);
     const u = cv.toDataURL("image/jpeg", 0.85); setAtt("image/jpeg", u.split(",")[1], u, "Camera Frame"); closeCam(); beep(980, 0.06);
   };
-
     function createStreamSpeaker() {
     let spokenCount = 0, emo = null, seq = 0, started = false, active = false;
     const queueOne = (part, isFinal = false) => {
@@ -518,27 +463,11 @@
         if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
         S.speaking = true; setStatus("speaking");
       }
-      const voices = speechSynthesis.getVoices();
-      const isTelugu = /[\u0C00-\u0C7F]/.test(cleanPart);
-      const targetLang = isTelugu ? "te-IN" : "en-IN";
-      const savedName = (() => { try { return localStorage.getItem(K_SYSVOICE) || ""; } catch { return ""; } })();
-      const savedVoice = savedName ? voices.find(v => v.name === savedName) : null;
-      const chosen = savedVoice && (
-        (isTelugu && savedVoice.lang.toLowerCase().startsWith("te")) ||
-        (!isTelugu && !savedVoice.lang.toLowerCase().startsWith("te"))
-      ) ? savedVoice : null;
-
-      const localVoices = voices.filter(v => v.localService);
-      const pick = (list) =>
-        list.find(v => v.lang === targetLang && /Female|Neerja|Shruti|Google/i.test(v.name)) ||
-        list.find(v => v.lang === targetLang) ||
-        list.find(v => v.lang.startsWith(isTelugu ? "te" : "en-IN"));
-      const preferred = chosen || pick(localVoices) || pick(voices) || voices.find(v => v.lang.startsWith("en"));
+      const { voice, isTelugu, lang } = selectVoiceFor(cleanPart);
       const cfg = EMO_TUNE[emo] || EMO_TUNE.playful;
-
       const u = new SpeechSynthesisUtterance(cleanPart);
-      if (preferred) u.voice = preferred;
-      u.lang = chosen ? chosen.lang : targetLang;
+      if (voice) u.voice = voice;
+      u.lang = lang;
       u.rate = isTelugu ? cfg.teRate : cfg.enRate;
       u.pitch = cfg.pitch;
       if (isFinal) {
@@ -555,7 +484,8 @@
           if (fullRaw.trimStart().startsWith("[") && !fullRaw.includes("]")) return;
           emo = emotionOf(fullRaw);
         }
-        const cleaned = window.VENNELA.Persona.toRawText(fullRaw);
+        const safeRaw = String(fullRaw || "").replace(/\[(?:REMEMBER\vert{}EMO)[^\]]*$/i, "");
+        const cleaned = toRawSafe(safeRaw);
         const ready = cleaned.replace(/([.!?।])\s+/g, "$1\n").split("\n");
         while (ready.length - 1 > spokenCount) {
           active = true;
@@ -564,7 +494,7 @@
       },
       finish(fullRaw) {
         if (!active) return false;
-        const cleaned = window.VENNELA.Persona.toRawText(String(fullRaw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. "));
+        const cleaned = toRawSafe(String(fullRaw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. "));
         const all = cleaned.replace(/([.!?।])\s+/g, "$1\n").split("\n").filter(Boolean);
         const rest = all.slice(spokenCount).join(" ").trim();
         if (rest) queueOne(rest, true);
@@ -579,10 +509,10 @@
 
   async function send(override) {
     if (S.busy && !override) { S.abort?.abort(); return; }
-    const text = (override ?? $("prompt").value).trim();
+    const text = (override ?? ($("prompt")?.value || "")).trim();
     if (!text && !S.img) return;
-    const apiKey = $("apiKey").value.trim();
-    if (!override) $("prompt").value = "";
+    const apiKey = ($("apiKey")?.value || "").trim();
+    if (!override && $("prompt")) $("prompt").value = "";
 
     const parts = [];
     if (text) parts.push({ text });
@@ -598,7 +528,7 @@
       return;
     }
 
-    if (!apiKey) { $("keyDrawer").classList.add("open"); const m = "Tap KEY above, paste your Gemini API key, and tap SAVE & HIDE."; appendMsg("VENNELA", m); speak(m); return; }
+    if (!apiKey) { $("keyDrawer")?.classList.add("open"); const m = "Tap KEY above, paste your Gemini API key, and tap SAVE & HIDE."; appendMsg("VENNELA", m); speak(m); return; }
 
     beep(580, 0.05);
     const snap = S.history.length;
@@ -610,14 +540,15 @@
     }
 
     syncFacts(); renderMem();
-    S.abort = new AbortController(); S.busy = true; $("sendBtn").textContent = "STOP";
+    S.abort = new AbortController(); S.busy = true;
+    if ($("sendBtn")) $("sendBtn").textContent = "STOP";
 
     let liveCard = null, livePre = null;
     const streamer = createStreamSpeaker();
 
     try {
       const out = await window.VENNELA.Brain.ask({
-        apiKey, preferredModel: $("modelSel").value, userText: text,
+        apiKey, preferredModel: $("modelSel")?.value, userText: text,
         history: S.history, summary: S.summary, state: S, toolCtx,
         onStatus: setStatus,
         onChunk: (_delta, full) => {
@@ -626,23 +557,24 @@
             const meta = document.createElement("div"); meta.className = "meta";
             meta.textContent = `VENNELA // ${new Date().toLocaleTimeString([], { hour12: false })}`;
             livePre = document.createElement("pre"); livePre.className = "raw";
-            liveCard.append(meta, livePre); $("feed").appendChild(liveCard);
+            liveCard.append(meta, livePre); $("feed")?.appendChild(liveCard);
           }
-          livePre.textContent = window.VENNELA.Persona.toRawText(full);
-          $("feed").scrollTop = $("feed").scrollHeight;
+          const safeDisplay = String(full || "").replace(/\[(?:REMEMBER\vert{}EMO)[^\]]*$/i, "");
+          livePre.textContent = toRawSafe(safeDisplay);
+          if ($("feed")) $("feed").scrollTop = $("feed").scrollHeight;
           streamer.push(full);
         },
         signal: S.abort.signal
       });
       S.model = out.model; S.ms = out.ms;
-      $("tModel").textContent = out.model.replace("gemini-", "").toUpperCase();
-      $("tLat").textContent = `${out.ms} ms`;
+      if ($("tModel")) $("tModel").textContent = out.model.replace("gemini-", "").toUpperCase();
+      if ($("tLat")) $("tLat").textContent = `${out.ms} ms`;
       fillModels(out.model);
-      S.history.push({ role: "model", parts: [{ text: window.VENNELA.Persona.toRawText(out.text) || "Done." }] });
-      S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle"); beep(860, 0.06, "triangle");
+      S.history.push({ role: "model", parts: [{ text: toRawSafe(out.text) || "Done." }] });
+      S.busy = false; if ($("sendBtn")) $("sendBtn").textContent = "SEND"; setStatus("idle"); beep(860, 0.06, "triangle");
       captureRemember(out.text); persistHistory();
       if (liveCard && !/```/.test(out.text)) {
-        livePre.textContent = window.VENNELA.Persona.toRawText(out.text);
+        livePre.textContent = toRawSafe(out.text);
       } else {
         if (liveCard) liveCard.remove();
         appendMsg("VENNELA", out.text);
@@ -650,18 +582,15 @@
       if (!streamer.finish(out.text)) speak(out.text);
     } catch (err) {
       if (liveCard) liveCard.remove();
-      S.history.length = snap; S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle");
+      S.history.length = snap; S.busy = false; if ($("sendBtn")) $("sendBtn").textContent = "SEND"; setStatus("idle");
       if (err.name === "AbortError") return;
-      if (err.isKey) $("keyDrawer").classList.add("open");
+      if (err.isKey) $("keyDrawer")?.classList.add("open");
       const msg = `Connection issue: ${err.message || "Unknown error"}`;
       appendMsg("VENNELA", msg);
       speak(err.isKey ? "Your API key looks invalid. Please paste a fresh key." : "I could not connect right now. Check the message on screen.");
     } finally { S.abort = null; }
   }
 
-  // One-time audio unlock: mobile browsers can block playback that starts
-  // "too late" after your last tap (e.g. after a slow image reply). Playing a
-  // silent clip on your very first tap keeps later playback from being blocked.
   (function unlockAudioOnce() {
     let done = false;
     function unlock() {
@@ -670,17 +599,13 @@
         const silence = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=");
         silence.play().catch(() => {});
       } catch {}
-      document.removeEventListener("pointerdown", unlock);
-      document.removeEventListener("keydown", unlock);
     }
     document.addEventListener("pointerdown", unlock, { once: true });
     document.addEventListener("keydown", unlock, { once: true });
   })();
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  // How long to wait, after your voice goes quiet, before treating the sentence as finished.
-  const SILENCE_MS = 1400;
-  // Hard safety cap so the mic never listens forever if something goes wrong.
+  const SILENCE_MS = 800;
   const MAX_LISTEN_MS = 15000;
 
   function listen(wake = false) {
@@ -691,11 +616,10 @@
 
     const r = new SR();
     r.lang = "en-IN";
-    r.continuous = true;    // keep the mic open across natural pauses between words
-    r.interimResults = true; // so we can tell "still talking" from "went quiet"
+    r.continuous = true;
+    r.interimResults = true;
     S.rec = r;
     let finalText = "";
-    let heardAnything = false;
 
     setStatus("listening", wake ? "AUTO // SAY VENNELA OR CLAP" : "AUDIO CAPTURE // LISTENING");
 
@@ -707,11 +631,10 @@
     S.maxListenTimer = setTimeout(() => { try { r.stop(); } catch {} }, MAX_LISTEN_MS);
 
     r.onresult = (e) => {
-      heardAnything = true;
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) finalText += e.results[i][0].transcript + " ";
       }
-      armSilenceTimer(); // new speech detected -> you're still talking, push the deadline out
+      armSilenceTimer();
     };
     r.onerror = () => { if (S.mode === "listening") setStatus("idle"); };
     r.onend = () => {
@@ -721,18 +644,17 @@
       if (sp) {
         if (wake) {
           if (WAKE_TEST.test(sp)) {
-            if (window.VENNELA.Guard?.hasPrint() && !window.VENNELA.Guard.matchesEnrolledVoice()) {
-              logTool("VOICE GUARD", "Wake phrase heard but voice did not match enrolled print \u2014 ignored.");
+            if (window.VENNELA?.Guard?.hasPrint?.() && !window.VENNELA.Guard.matchesEnrolledVoice()) {
+              logTool("VOICE GUARD", "Wake phrase heard but voice did not match — ignored.");
             } else {
               const cmd = sp.replace(WAKE_STRIP, "").trim();
               cmd ? send(cmd) : speak(ACKS[Math.floor(Math.random() * ACKS.length)]);
             }
           }
         } else {
-          $("prompt").value = sp; send(sp);
+          if ($("prompt")) $("prompt").value = sp;
+          send(sp);
         }
-      } else if (!heardAnything && wake) {
-        // silence or unrecognized sound in wake mode -> just keep listening, say nothing
       }
       if (S.wake && !S.busy && !S.speaking && !speechSynthesis?.speaking) {
         setTimeout(() => S.wake && !S.busy && !S.speaking && listen(true), 450);
@@ -740,30 +662,32 @@
     };
     try { r.start(); } catch { setStatus("idle"); }
   }
-  
-  $("keyBtn").onclick = () => $("keyDrawer").classList.toggle("open");
-  $("saveKeyBtn").onclick = () => { syncKey(); $("keyDrawer").classList.remove("open"); };
-  $("apiKey").oninput = syncKey;
-  if ($("elKey")) $("elKey").oninput = syncKey;
-  if ($("elVoice")) $("elVoice").oninput = syncKey;
-  $("moodBadge").onclick = () => { const nxt = MOODS[(MOODS.indexOf(window.VENNELA.Persona.mood) + 1) % MOODS.length]; window.VENNELA.Persona.setMood(nxt); setMoodUI(nxt); beep(720, 0.05); };
+    if ($("keyBtn")) $("keyBtn").onclick = () => $("keyDrawer")?.classList.toggle("open");
+  if ($("saveKeyBtn")) $("saveKeyBtn").onclick = () => { syncKey(); $("keyDrawer")?.classList.remove("open"); };
+  if ($("apiKey")) $("apiKey").oninput = syncKey;
+  if ($("moodBadge")) $("moodBadge").onclick = () => {
+    const cur = window.VENNELA?.Persona?.mood || "playful";
+    const nxt = MOODS[(MOODS.indexOf(cur) + 1) % MOODS.length];
+    window.VENNELA?.Persona?.setMood?.(nxt);
+    setMoodUI(nxt); beep(720, 0.05);
+  };
   function onClapDetected() {
     if (S.busy || S.speaking) return;
     beep(820, 0.05);
     listen(false);
   }
-  $("wakeBtn").onclick = () => {
+  if ($("wakeBtn")) $("wakeBtn").onclick = () => {
     S.wake = !S.wake;
     $("wakeBtn").textContent = S.wake ? "AUTO: ON" : "AUTO: OFF";
     $("wakeBtn").classList.toggle("on", S.wake);
     if (S.wake) {
-      window.VENNELA.Guard?.startClapListener(onClapDetected);
+      window.VENNELA?.Guard?.startClapListener?.(onClapDetected);
       if (S.muted) listen(true);
-      else speak(window.VENNELA.Guard?.hasPrint()
-        ? "Wake word mode active. Say my name or clap twice. I will favor your enrolled voice for commands."
+      else speak(window.VENNELA?.Guard?.hasPrint?.()
+        ? "Wake word mode active. Say my name or clap twice."
         : "Wake word mode active. Say my name or clap twice whenever you need me.");
     } else {
-      window.VENNELA.Guard?.stopClapListener();
+      window.VENNELA?.Guard?.stopClapListener?.();
       try { S.rec?.abort(); } catch {}
       if (S.mode === "listening") setStatus("idle");
     }
@@ -772,39 +696,37 @@
     $("enrollVoiceBtn").onclick = async () => {
       const btn = $("enrollVoiceBtn");
       btn.disabled = true; btn.textContent = "LISTENING 4s...";
-      appendMsg("VENNELA", "Say a sentence or two, naturally, for the next 4 seconds so I can learn your voice.");
+      appendMsg("VENNELA", "Say a sentence or two naturally for the next 4 seconds so I can learn your voice.");
       try {
         await window.VENNELA.Guard.enroll(4);
-        appendMsg("VENNELA", "Got it. I will favor your voice for wake-word commands from now on. This is a soft filter, not a lock \u2014 you can re-enroll anytime.");
+        appendMsg("VENNELA", "Got it. I will favor your voice for wake-word commands now.");
         btn.textContent = "RE-ENROLL VOICE";
       } catch (e) {
         appendMsg("VENNELA", "Couldn't get a clear sample: " + (e.message || "try again closer to the mic."));
         btn.textContent = "ENROLL VOICE";
       } finally { btn.disabled = false; }
     };
-    if (window.VENNELA.Guard?.hasPrint()) $("enrollVoiceBtn").textContent = "RE-ENROLL VOICE";
+    if (window.VENNELA?.Guard?.hasPrint?.()) $("enrollVoiceBtn").textContent = "RE-ENROLL VOICE";
   }
   if ($("clearVoiceBtn")) {
     $("clearVoiceBtn").onclick = () => {
-      window.VENNELA.Guard?.clearPrint();
+      window.VENNELA?.Guard?.clearPrint?.();
       if ($("enrollVoiceBtn")) $("enrollVoiceBtn").textContent = "ENROLL VOICE";
       appendMsg("VENNELA", "Cleared your enrolled voice sample.");
     };
   }
-  $("sendBtn").onclick = () => send();
-  $("prompt").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
-  $("micBtn").onclick = () => listen(false);
-  $("neuralCore").onclick = () => { if (S.speaking) { stopSpeaking(); return; } listen(false); };
-  $("voiceBtn").onclick = () => speak(greetText());
-  $("muteBtn").onclick = () => { S.muted = !S.muted; if (S.muted) stopSpeaking(); $("muteBtn").textContent = S.muted ? "UNMUTE" : "MUTE"; };
-  $("clrBtn").onclick = () => { S.history = []; S.summary = ""; try { localStorage.removeItem(K_VMH); localStorage.removeItem(K_SUM); } catch {} $("feed").textContent = ""; appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe."); };
-  if ("speechSynthesis" in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = pickVoice; }
+  if ($("sendBtn")) $("sendBtn").onclick = () => send();
+  if ($("prompt")) $("prompt").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  if ($("micBtn")) $("micBtn").onclick = () => listen(false);
+  if ($("neuralCore")) $("neuralCore").onclick = () => { if (S.speaking) { stopSpeaking(); return; } listen(false); };
+  if ($("voiceBtn")) $("voiceBtn").onclick = () => speak(greetText());
+  if ($("muteBtn")) $("muteBtn").onclick = () => { S.muted = !S.muted; if (S.muted) stopSpeaking(); $("muteBtn").textContent = S.muted ? "UNMUTE" : "MUTE"; };
+  if ($("clrBtn")) $("clrBtn").onclick = () => { S.history = []; S.summary = ""; try { localStorage.removeItem(K_VMH); localStorage.removeItem(K_SUM); } catch {} if ($("feed")) $("feed").textContent = ""; appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe."); };
 
-  // ---- Jarvis layer: wake word, offline commands, greeting, memory tags ----
   const WAKE_NAMES = "(?:vennela|venela|vanela|vennala|venila|vennella|venella|vannela|bennela|vinela)";
   const WAKE_TEST = new RegExp("\\b" + WAKE_NAMES + "\\b", "i");
   const WAKE_STRIP = new RegExp("^.*?\\b" + WAKE_NAMES + "\\b[,:\\s]*", "i");
-  const ACKS = ["Yes Naveen, I'm here.", "At your service, Naveen.", "Listening, Naveen.", "Go ahead, Naveen."];
+  const ACKS = ["Yes Naveen, I'm here.", "Listening, Naveen.", "Go ahead, Naveen."];
 
   function greetText() {
     const h = new Date().getHours();
@@ -820,7 +742,7 @@
     if (/\bstealth (mode|protocol)\b|^(go |switch to )?stealth$/.test(s)) { setProtocol("STEALTH"); return { text: "Stealth protocol engaged. Display dimmed." }; }
     if (/\bred alert\b|\balert (mode|protocol)\b/.test(s)) { setProtocol("ALERT"); return { text: "Alert protocol engaged. Standing by, Naveen." }; }
     if (/\b(normal|standard) (mode|protocol)\b|\bstand down\b|\ball clear\b/.test(s)) { setProtocol("NORMAL"); return { text: "Back to normal operations." }; }
-    if (/\bwhat('s| is) the time\b|\bwhat time is it\b|^(the )?time$|\bcurrent time\b/.test(s)) return { text: `It is ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` };
+    if (/\bwhat('s| is) the time\b|\bwhat time is it\b|^(the )?time$|\bcurrent time\b|టైమ్ ఏంటి/.test(s)) return { text: `It is ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` };
     if (/\btoday'?s date\b|\bwhat('s| is) (the )?date\b|\bwhat day is it\b/.test(s)) return { text: `Today is ${new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}.` };
     if (/^(run )?(a )?(system )?(diagnostics?|status report|status check|system check|sitrep)$/.test(s)) {
       const open = S.tasks.filter((t) => !t.done).length;
@@ -839,7 +761,6 @@
     if (added) { saveMem(); renderMem(); logTool("memory", `+${added} saved`); }
   }
 
-  // Startup: merge saved facts, restore last conversation, run boot sequence
   syncFacts(); renderMem();
   try { S.summary = localStorage.getItem(K_SUM) || ""; } catch {}
   const restored = loadArr(K_VMH).filter((h) => h && (h.role === "user" || h.role === "model") && Array.isArray(h.parts) && h.parts.every((p) => p && typeof p.text === "string"));
@@ -848,8 +769,9 @@
   [`Neural core initialised. ${S.memory.length} memories loaded${S.history.length ? ", previous conversation restored" : ""}.`, greetText()]
     .forEach((line, i) => setTimeout(() => appendMsg("VENNELA // BOOT", line), 450 * (i + 1)));
 
-  // 3D Fiery Golden-Amber Neural Sphere & Gyroscope
-  const cv = $("neuralCore"), gv = $("miniGyro"), ctx = cv.getContext("2d"), gctx = gv.getContext("2d");
+  const cv = $("neuralCore"), gv = $("miniGyro");
+  if (!cv || !gv) return;
+  const ctx = cv.getContext("2d"), gctx = gv.getContext("2d");
   resizeCore = () => {
     const dpr = Math.min(devicePixelRatio || 1, 2), r = cv.getBoundingClientRect();
     const w = Math.max(220, Math.round(r.width)), h = Math.max(220, Math.round(r.height));
@@ -875,7 +797,7 @@
     }
   }
 
-  let rotY = 0, rotX = 0.28, rotZ = 0;
+  let rotY = 0, rotX = 0.28;
   const proj = (x, y, z, cx, cy, rad, cY, sY, cX, sX) => {
     const x1 = x * cY - z * sY, z1 = x * sY + z * cY, y2 = y * cX - z1 * sX, z2 = y * sX + z1 * cX, sc = 3.1 / (3.1 + z2);
     return { sx: cx + x1 * rad * sc, sy: cy + y2 * rad * sc, z: z2, sc };
@@ -883,7 +805,7 @@
   function render(now) {
     const r = cv.getBoundingClientRect(), w = Math.max(220, r.width), h = Math.max(220, r.height), cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.39;
     const spd = S.mode === "thinking" ? 2.5 : S.mode === "speaking" ? 1.85 : S.mode === "listening" ? 1.5 : 1;
-    rotY += 0.0055 * spd; rotX = 0.25 + Math.sin(now * 0.0007) * 0.22; rotZ += 0.002 * spd;
+    rotY += 0.0055 * spd; rotX = 0.25 + Math.sin(now * 0.0007) * 0.22;
 
     ctx.globalCompositeOperation = "source-over"; ctx.clearRect(0, 0, w, h);
     const bg = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R * 1.24);
@@ -924,5 +846,3 @@
   }
   requestAnimationFrame(render);
 })();
-    
-    
