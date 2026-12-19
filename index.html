@@ -176,7 +176,7 @@
       border:1px solid var(--dim);
       box-shadow:0 0 10px var(--dim);
     }
-
+    
     .feed {
       border:1px solid var(--line); background:var(--panel); padding:9px;
       min-height:150px; max-height:265px; overflow-y:auto;
@@ -277,6 +277,8 @@
           <button class="btn" id="muteBtn" type="button">MUTE</button>
           <button class="btn" id="imgBtn" type="button">IMAGE</button>
           <button class="btn" id="camBtn" type="button">SCAN</button>
+          <button class="btn" id="enrollVoiceBtn" type="button">ENROLL VOICE</button>
+          <button class="btn red" id="clearVoiceBtn" type="button">FORGET VOICE</button>
           <button class="btn red" id="clrBtn" type="button">CLEAR</button>
         </div>
         <input id="imgInp" type="file" accept="image/*" hidden />
@@ -584,7 +586,7 @@
           ctx.fillStyle = `rgba(${pal.bright}, ${0.28 + depth * 0.72})`;
           ctx.fill();
         }
-
+        
         // 11. Central glowing Arc Nucleus
         const pulse = 0.88 + Math.sin(t * 5) * (0.08 + energy * 0.12);
         const coreGrad = ctx.createRadialGradient(cx, cy, 1, cx, cy, R * 0.22 * pulse);
@@ -676,6 +678,8 @@
   <script src="tools.js"></script>
   <script src="brain.js"></script>
   <script src="memory.js"></script>
+  <script src="guard.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
+        
