@@ -506,6 +506,77 @@
     const u = cv.toDataURL("image/jpeg", 0.85); setAtt("image/jpeg", u.split(",")[1], u, "Camera Frame"); closeCam(); beep(980, 0.06);
   };
 
+    function createStreamSpeaker() {
+    let spokenCount = 0, emo = null, seq = 0, started = false, active = false;
+    const queueOne = (part, isFinal = false) => {
+      const cleanPart = String(part || "").replace(/[*_#`~]/g, "").trim();
+      if (!cleanPart) { if (isFinal && started && !speechSynthesis.speaking) afterSpeak(); return; }
+      if (!started) {
+        started = true;
+        try { S.rec?.abort(); } catch {}
+        seq = (speakBrowser._seq = (speakBrowser._seq || 0) + 1);
+        if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+        S.speaking = true; setStatus("speaking");
+      }
+      const voices = speechSynthesis.getVoices();
+      const isTelugu = /[\u0C00-\u0C7F]/.test(cleanPart);
+      const targetLang = isTelugu ? "te-IN" : "en-IN";
+      const savedName = (() => { try { return localStorage.getItem(K_SYSVOICE) || ""; } catch { return ""; } })();
+      const savedVoice = savedName ? voices.find(v => v.name === savedName) : null;
+      const chosen = savedVoice && (
+        (isTelugu && savedVoice.lang.toLowerCase().startsWith("te")) ||
+        (!isTelugu && !savedVoice.lang.toLowerCase().startsWith("te"))
+      ) ? savedVoice : null;
+
+      const localVoices = voices.filter(v => v.localService);
+      const pick = (list) =>
+        list.find(v => v.lang === targetLang && /Female|Neerja|Shruti|Google/i.test(v.name)) ||
+        list.find(v => v.lang === targetLang) ||
+        list.find(v => v.lang.startsWith(isTelugu ? "te" : "en-IN"));
+      const preferred = chosen || pick(localVoices) || pick(voices) || voices.find(v => v.lang.startsWith("en"));
+      const cfg = EMO_TUNE[emo] || EMO_TUNE.playful;
+
+      const u = new SpeechSynthesisUtterance(cleanPart);
+      if (preferred) u.voice = preferred;
+      u.lang = chosen ? chosen.lang : targetLang;
+      u.rate = isTelugu ? cfg.teRate : cfg.enRate;
+      u.pitch = cfg.pitch;
+      if (isFinal) {
+        const done = () => { if (speakBrowser._seq === seq) afterSpeak(); };
+        u.onend = done; u.onerror = done;
+      }
+      speechSynthesis.speak(u);
+    };
+    return {
+      push(fullRaw) {
+        if (S.muted || USE_GEMINI_TTS || !("speechSynthesis" in window)) return;
+        if (/```/.test(fullRaw)) return;
+        if (!emo) {
+          if (fullRaw.trimStart().startsWith("[") && !fullRaw.includes("]")) return;
+          emo = emotionOf(fullRaw);
+        }
+        const cleaned = window.VENNELA.Persona.toRawText(fullRaw);
+        const ready = cleaned.replace(/([.!?।])\s+/g, "$1\n").split("\n");
+        while (ready.length - 1 > spokenCount) {
+          active = true;
+          queueOne(ready[spokenCount++], false);
+        }
+      },
+      finish(fullRaw) {
+        if (!active) return false;
+        const cleaned = window.VENNELA.Persona.toRawText(String(fullRaw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. "));
+        const all = cleaned.replace(/([.!?।])\s+/g, "$1\n").split("\n").filter(Boolean);
+        const rest = all.slice(spokenCount).join(" ").trim();
+        if (rest) queueOne(rest, true);
+        else if (started) {
+          const check = () => { if (speakBrowser._seq === seq && !speechSynthesis.speaking) afterSpeak(); else if (speakBrowser._seq === seq) setTimeout(check, 200); };
+          check();
+        }
+        return true;
+      }
+    };
+  }
+
   async function send(override) {
     if (S.busy && !override) { S.abort?.abort(); return; }
     const text = (override ?? $("prompt").value).trim();
@@ -540,11 +611,28 @@
 
     syncFacts(); renderMem();
     S.abort = new AbortController(); S.busy = true; $("sendBtn").textContent = "STOP";
+
+    let liveCard = null, livePre = null;
+    const streamer = createStreamSpeaker();
+
     try {
       const out = await window.VENNELA.Brain.ask({
         apiKey, preferredModel: $("modelSel").value, userText: text,
         history: S.history, summary: S.summary, state: S, toolCtx,
-        onStatus: setStatus, signal: S.abort.signal
+        onStatus: setStatus,
+        onChunk: (_delta, full) => {
+          if (!liveCard) {
+            liveCard = document.createElement("div"); liveCard.className = "entry";
+            const meta = document.createElement("div"); meta.className = "meta";
+            meta.textContent = `VENNELA // ${new Date().toLocaleTimeString([], { hour12: false })}`;
+            livePre = document.createElement("pre"); livePre.className = "raw";
+            liveCard.append(meta, livePre); $("feed").appendChild(liveCard);
+          }
+          livePre.textContent = window.VENNELA.Persona.toRawText(full);
+          $("feed").scrollTop = $("feed").scrollHeight;
+          streamer.push(full);
+        },
+        signal: S.abort.signal
       });
       S.model = out.model; S.ms = out.ms;
       $("tModel").textContent = out.model.replace("gemini-", "").toUpperCase();
@@ -553,8 +641,15 @@
       S.history.push({ role: "model", parts: [{ text: window.VENNELA.Persona.toRawText(out.text) || "Done." }] });
       S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle"); beep(860, 0.06, "triangle");
       captureRemember(out.text); persistHistory();
-      appendMsg("VENNELA", out.text); speak(out.text);
+      if (liveCard && !/```/.test(out.text)) {
+        livePre.textContent = window.VENNELA.Persona.toRawText(out.text);
+      } else {
+        if (liveCard) liveCard.remove();
+        appendMsg("VENNELA", out.text);
+      }
+      if (!streamer.finish(out.text)) speak(out.text);
     } catch (err) {
+      if (liveCard) liveCard.remove();
       S.history.length = snap; S.busy = false; $("sendBtn").textContent = "SEND"; setStatus("idle");
       if (err.name === "AbortError") return;
       if (err.isKey) $("keyDrawer").classList.add("open");
@@ -563,6 +658,7 @@
       speak(err.isKey ? "Your API key looks invalid. Please paste a fresh key." : "I could not connect right now. Check the message on screen.");
     } finally { S.abort = null; }
   }
+
   // One-time audio unlock: mobile browsers can block playback that starts
   // "too late" after your last tap (e.g. after a slow image reply). Playing a
   // silent clip on your very first tap keeps later playback from being blocked.
