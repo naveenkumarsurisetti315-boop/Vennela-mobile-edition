@@ -226,9 +226,10 @@
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
   }
-
+  
   function afterSpeak() {
     S.speaking = false;
+    if (S.wake) { AUTO.mutedUntil = Date.now() + 500; S.convoUntil = Date.now() + 8000; } // ignore echo tail; allow follow-up without wake word
     if (S.mode === "speaking") setStatus("idle");
     if (S.wake && !S.busy && !S.muted) {
       scheduleListen(450);
@@ -308,31 +309,6 @@
     return new Blob([buf], { type: "audio/wav" });
   }
 
-  async function ttsEleven(text, emo, ctrl) {
-    const elKey = ($("elKey")?.value || "").trim();
-    if (!elKey || Date.now() < (S.elOffUntil || 0)) return null;
-    const voiceId = ($("elVoice")?.value.trim()) || DEFAULT_VOICE;
-    setStatus("speaking", "ELEVENLABS // GENERATING VOICE");
-    try {
-      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
-        method: "POST",
-        headers: { "xi-api-key": elKey, "Content-Type": "application/json", "Accept": "audio/mpeg" },
-        body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", voice_settings: { ...EMO_SET[emo], use_speaker_boost: true } }),
-        signal: ctrl.signal
-      });
-      if (!res.ok) {
-        logTool("ELEVENLABS", res.status === 401 ? "Key rejected / limit reached" : `HTTP ${res.status}`);
-        if ([401, 402, 429].includes(res.status)) S.elOffUntil = Date.now() + 10 * 60 * 1000; // skip for 10 min
-        return null;
-      }
-      return { blob: await res.blob(), label: "ELEVENLABS" };
-    } catch (e) {
-      if (e.name === "AbortError") throw e;
-      logTool("ELEVENLABS", e.message || "Connection error");
-      return null;
-    }
-  }
-
   async function ttsGemini(text, emo, ctrl) {
     const key = ($("apiKey")?.value || "").replace(/\s+/g, "");
     if (!key) return null;
@@ -365,6 +341,25 @@
     }
   }
 
+  function splitSpeech(t) {
+    if (t.length <= 150) return [t];
+    const sents = t.match(/[^.!?\u0964\n]+[.!?\u0964]*\s*/g) || [t];
+    let first = "", i = 0;
+    while (i < sents.length && first.length < 70) first += sents[i++];
+    const rest = sents.slice(i).join("").trim();
+    return rest ? [first.trim(), rest] : [first.trim()];
+  }
+  function playBlob(blob) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(blob), audio = new Audio(url);
+      S.audio = audio; S.audioUrl = url;
+      const done = () => { if (S.audio === audio) S.audio = null; if (S.audioUrl === url) { URL.revokeObjectURL(url); S.audioUrl = null; } resolve(); };
+      audio.onended = done; audio.onerror = done;
+      setStatus("speaking", "VOCAL OUTPUT // GEMINI");
+      audio.play().catch(done);
+    });
+  }
+
   async function speak(raw) {
     if (S.muted) return;
     const emo = emotionOf(raw);
@@ -378,23 +373,18 @@
     S.speaking = true;
 
     try {
-      const out = (await ttsEleven(clean, emo, ctrl)) || (await ttsGemini(clean, emo, ctrl));
-      if (ctrl.signal.aborted || S.muted) return;
-      if (!out) return speakBrowser(clean);
-
-      const url = URL.createObjectURL(out.blob);
-      const audio = new Audio(url);
-      S.audioUrl = url;
-      S.audio = audio;
-      setStatus("speaking", "VOCAL OUTPUT // " + out.label);
-      const finish = () => {
-        if (S.audio === audio) S.audio = null;
-        if (S.audioUrl === url) { URL.revokeObjectURL(url); S.audioUrl = null; }
-        afterSpeak();
-      };
-      audio.onended = finish;
-      audio.onerror = () => { logTool(out.label, "Audio playback failed"); finish(); };
-      await audio.play();
+      const chunks = splitSpeech(clean);
+      const jobs = [];
+      const kick = (i) => { if (i < chunks.length && !jobs[i]) jobs[i] = ttsGemini(chunks[i], emo, ctrl).catch(() => null); };
+      kick(0); kick(1);                      // short first chunk = fast first sound; the rest renders while it plays
+      for (let i = 0; i < chunks.length; i++) {
+        const out = await jobs[i];
+        if (ctrl.signal.aborted || S.muted) return;
+        if (!out) { speakBrowser(chunks.slice(i).join(" ")); return; }
+        await playBlob(out.blob);
+        if (ctrl.signal.aborted || S.muted) return;
+      }
+      afterSpeak();
     } catch (err) {
       if (err.name === "AbortError") return;
       logTool("VOICE", err.message || "Voice error");
@@ -420,10 +410,7 @@
   try {
     const saved = localStorage.getItem(K.API) || localStorage.getItem("VENNELA_GEMINI_API_KEY") || "";
     if (saved) $("apiKey").value = saved; else $("keyDrawer").classList.add("open");
-    const savedEl = localStorage.getItem(K.EL_KEY) || "";
-    if (savedEl && $("elKey")) $("elKey").value = savedEl;
-    const savedVoice = localStorage.getItem(K.EL_VOICE) || DEFAULT_VOICE;
-    if ($("elVoice")) $("elVoice").value = savedVoice;
+    localStorage.removeItem(K.EL_KEY); localStorage.removeItem(K.EL_VOICE); // ElevenLabs removed
   } catch {}
   syncKey();
 
@@ -509,6 +496,8 @@
   // Set true only if you want double-clap + rough voice-print. It opens a SECOND mic stream that
   // fights the browser's speech recognition on Android, which made the mic flicker on/off.
   const USE_CLAP_GUARD = false;
+  // true = AUTO keeps ONE mic stream open (no Chrome speech-session restarts) and Gemini transcribes each utterance.
+  const USE_AUTO_ENGINE = true;
 
   // Stop the current recognizer on purpose. Clearing S.rec FIRST makes its onend/onerror ignore the stop,
   // so the old listener can never restart a new one (that ping-pong was the on/off flicker).
@@ -519,7 +508,7 @@
   }
   function scheduleListen(ms = 350) {
     clearTimeout(S.recT);
-    if (!S.wake) return;
+    if (!S.wake || USE_AUTO_ENGINE) return;
     S.recT = setTimeout(() => {
       if (S.wake && !S.rec && !S.busy && !S.speaking && !speechSynthesis?.speaking) listen(true);
     }, ms);
@@ -584,6 +573,251 @@
     try { r.start(); } catch { S.rec = null; if (S.wake) scheduleListen(1500); else setStatus("idle"); }
   }
 
+
+  // ---- AUTO engine: always-on mic (getUserMedia) + local voice-activity detection ----
+  // The mic stays open continuously, so there is no on/off flicker and no words are lost between sessions.
+  // Each finished utterance is sent to Gemini for transcription; it acts only if it hears "Vennela"
+  // (or within 8 seconds after she speaks, so you can reply without repeating her name).
+  const AUTO = { on: false, ctx: null, stream: null, src: null, node: null, mute: null,
+                 pre: [], buf: [], inSp: false, quiet: 0, voiced: 0, total: 0, floor: 0.008, mutedUntil: 0 };
+
+  function blocksToWavB64(blocks, sr) {
+    let n = 0; for (const b of blocks) n += b.length;
+    const all = new Float32Array(n); let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+    const ratio = sr / 16000, outLen = Math.floor(n / ratio);
+    const pcm = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const a = Math.floor(i * ratio), z = Math.min(n, Math.floor((i + 1) * ratio));
+      let sum = 0, c = 0; for (let j = a; j < z; j++) { sum += all[j]; c++; }
+      const v = Math.max(-1, Math.min(1, c ? sum / c : 0));
+      pcm[i] = v < 0 ? v * 32768 : v * 32767;
+    }
+    const buf = new ArrayBuffer(44 + pcm.length * 2), dv = new DataView(buf);
+    const w = (p, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(p + i, t.charCodeAt(i)); };
+    w(0, "RIFF"); dv.setUint32(4, 36 + pcm.length * 2, true); w(8, "WAVE"); w(12, "fmt ");
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    w(36, "data"); dv.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm);
+    let bin = ""; const u8 = new Uint8Array(buf);
+    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return { b64: btoa(bin), seconds: pcm.length / 16000 };
+  }
+
+  async function autoTranscribe(b64) {
+    const key = $("apiKey").value.trim();
+    if (!key) return "";
+    const B = window.VENNELA.Brain;
+    const model = (B.getLastModel && B.getLastModel()) || B.DEFAULT_MODELS[0];
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [
+          { text: "Transcribe this audio exactly as spoken, in the original language (English, Telugu, or a mix). Output only the spoken words. If there is no clear human speech, output nothing." },
+          { inlineData: { mimeType: "audio/wav", data: b64 } }] }],
+        generationConfig: { temperature: 0 }
+      })
+    });
+    if (!res.ok) {
+      if (res.status === 429) { S.txOffUntil = Date.now() + 20000; logTool("AUTO MIC", "Gemini rate limit hit. Pausing 20s."); }
+      else logTool("AUTO MIC", "Transcribe error HTTP " + res.status);
+      return "";
+    }
+    const j = await res.json();
+    return (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join(" ").trim();
+  }
+
+  async function autoHandle(blocks, sr) {
+    if (Date.now() < (S.txOffUntil || 0)) return;
+    const { b64, seconds } = blocksToWavB64(blocks, sr);
+    if (seconds < 0.4) return;
+    if (VP.lock && VP.print) {
+      const v = voiceVec(resample16k(blocks, sr));
+      if (!v) return;
+      const d = vpDist(v, VP.print), ok = d <= VP.print.thr;
+      logTool("VOICE LOCK", `${ok ? "matched you" : "ignored another voice"} (score ${d.toFixed(2)}, limit ${VP.print.thr.toFixed(2)})`);
+      if (!ok) { setStatus("listening", "AUTO // SAY VENNELA"); return; }
+    }
+    setStatus("listening", "AUTO // PROCESSING...");
+    let sp = "";
+    try { sp = await autoTranscribe(b64); } catch (e) { logTool("AUTO MIC", e.message || "Network error"); return; }
+    sp = sp.replace(/^[\s"'\u201c\u201d]+|[\s"'\u201c\u201d]+$/g, "").trim();
+    if (sp.length < 2 || /^[\[(]?\s*(no (clear )?(human )?speech|silence|inaudible)/i.test(sp)) return;
+    if (S.busy || S.speaking) return;
+    const inConvo = Date.now() < (S.convoUntil || 0);
+    if (!WAKE_TEST.test(sp)) { if (inConvo) send(sp); return; }
+    const cmd = sp.replace(WAKE_STRIP, "").trim();
+    cmd ? send(cmd) : speak(ACKS[Math.floor(Math.random() * ACKS.length)]);
+  }
+
+  function autoFrame(e) {
+    const x = e.inputBuffer.getChannelData(0), sr = AUTO.ctx.sampleRate;
+    const block = new Float32Array(x);
+    { let s0 = 0; for (let i = 0; i < block.length; i++) s0 += block[i] * block[i]; window.VENNELA_LEVEL = Math.min(1, Math.sqrt(s0 / block.length) * 9); }  // drives the globe
+    if (S.busy || S.speaking || speechSynthesis?.speaking || Date.now() < AUTO.mutedUntil || (!S.wake && !VP.enrolling)) {
+      AUTO.buf = []; AUTO.pre = []; AUTO.inSp = false; AUTO.quiet = AUTO.voiced = AUTO.total = 0; return;
+    }
+    let sum = 0; for (let i = 0; i < block.length; i++) sum += block[i] * block[i];
+    const rms = Math.sqrt(sum / block.length), ms = block.length / sr * 1000;
+    const thr = Math.max(0.02, AUTO.floor * 3.5);
+    if (rms > thr) {
+      if (!AUTO.inSp) { AUTO.inSp = true; AUTO.buf = AUTO.pre.slice(); AUTO.quiet = AUTO.voiced = AUTO.total = 0; setStatus("listening", "AUTO // HEARING YOU..."); }
+      AUTO.buf.push(block); AUTO.quiet = 0; AUTO.voiced += ms; AUTO.total += ms;
+    } else if (AUTO.inSp) {
+      AUTO.buf.push(block); AUTO.quiet += ms; AUTO.total += ms;
+    } else {
+      AUTO.floor = AUTO.floor * 0.95 + rms * 0.05;
+      AUTO.pre.push(block); if (AUTO.pre.length > 4) AUTO.pre.shift();
+    }
+    if (AUTO.inSp && (AUTO.quiet >= 900 || AUTO.total >= 15000)) {
+      const blocks = AUTO.buf, voiced = AUTO.voiced;
+      AUTO.buf = []; AUTO.pre = []; AUTO.inSp = false; AUTO.quiet = AUTO.voiced = AUTO.total = 0;
+      if (VP.enrolling) vpEnrollSample(blocks, sr, voiced);
+      else if (voiced >= 350) autoHandle(blocks, sr);
+      else setStatus("listening", "AUTO // SAY VENNELA");
+    }
+  }
+
+  async function autoStart() {
+    if (AUTO.on) return;
+    try {
+      AUTO.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (e) {
+      S.wake = false; $("wakeBtn").textContent = "AUTO: OFF"; $("wakeBtn").classList.remove("on");
+      appendMsg("VENNELA", "I can't open the microphone. Allow mic access for this page in Chrome's site settings, then turn AUTO on again.");
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    AUTO.ctx = new AC(); try { await AUTO.ctx.resume(); } catch {}
+    AUTO.src = AUTO.ctx.createMediaStreamSource(AUTO.stream);
+    AUTO.node = AUTO.ctx.createScriptProcessor(4096, 1, 1);
+    AUTO.mute = AUTO.ctx.createGain(); AUTO.mute.gain.value = 0;
+    AUTO.src.connect(AUTO.node); AUTO.node.connect(AUTO.mute); AUTO.mute.connect(AUTO.ctx.destination);
+    AUTO.node.onaudioprocess = autoFrame;
+    AUTO.buf = []; AUTO.pre = []; AUTO.inSp = false; AUTO.floor = 0.008;
+    AUTO.on = true;
+    setStatus("listening", "AUTO // SAY VENNELA");
+  }
+  function autoStop() {
+    if (!AUTO.on && !AUTO.stream) return;
+    AUTO.on = false; VP.enrolling = null;
+    try { AUTO.node && (AUTO.node.onaudioprocess = null); AUTO.src?.disconnect(); AUTO.node?.disconnect(); AUTO.mute?.disconnect(); } catch {}
+    try { AUTO.stream?.getTracks().forEach((t) => t.stop()); } catch {}
+    try { AUTO.ctx?.close(); } catch {}
+    AUTO.stream = AUTO.ctx = AUTO.src = AUTO.node = AUTO.mute = null;
+    if (S.mode === "listening") setStatus("idle");
+  }
+  // keep the AUTO label steady whenever nothing else is happening
+  setInterval(() => { if (AUTO.on && !AUTO.inSp && !S.busy && !S.speaking && S.mode === "idle") setStatus("listening", "AUTO // SAY VENNELA"); }, 1000);
+
+
+  // ---- Voice lock: on-device voiceprint (MFCC statistics). Runs BEFORE anything is sent to Gemini. ----
+  const VP_KEY = "VENNELA_VP2", VP_NEED = 5;
+  const VP = { print: null, lock: localStorage.getItem("VENNELA_LOCK") !== "off", enrolling: null };
+  try { VP.print = JSON.parse(localStorage.getItem(VP_KEY) || "null"); } catch {}
+
+  function resample16k(blocks, sr) {
+    let n = 0; for (const b of blocks) n += b.length;
+    const all = new Float32Array(n); let o = 0; for (const b of blocks) { all.set(b, o); o += b.length; }
+    const ratio = sr / 16000, len = Math.floor(n / ratio), out = new Float32Array(len);
+    for (let i = 0; i < len; i++) { const a = Math.floor(i * ratio), z = Math.min(n, Math.floor((i + 1) * ratio)); let sum = 0, c = 0; for (let j = a; j < z; j++) { sum += all[j]; c++; } out[i] = c ? sum / c : 0; }
+    return out;
+  }
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < len / 2; k++) {
+          const a = i + k, b = a + len / 2, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+          re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+          const nr = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = nr;
+        }
+      }
+    }
+  }
+  const MEL = (() => {
+    const N = 512, nf = 26, mel = (f) => 2595 * Math.log10(1 + f / 700), inv = (m) => 700 * (Math.pow(10, m / 2595) - 1);
+    const pts = []; for (let i = 0; i < nf + 2; i++) pts.push(inv(mel(100) + (mel(7000) - mel(100)) * i / (nf + 1)));
+    const bins = pts.map((f) => Math.floor((N + 1) * f / 16000)), fb = [];
+    for (let m = 1; m <= nf; m++) {
+      const row = new Float32Array(N / 2 + 1);
+      for (let k = bins[m - 1]; k < bins[m]; k++) row[k] = (k - bins[m - 1]) / Math.max(1, bins[m] - bins[m - 1]);
+      for (let k = bins[m]; k < bins[m + 1]; k++) row[k] = (bins[m + 1] - k) / Math.max(1, bins[m + 1] - bins[m]);
+      fb.push(row);
+    }
+    return fb;
+  })();
+  // 24-number voice signature: mean + spread of 12 MFCCs over the louder (voiced) frames
+  function voiceVec(x) {
+    const FL = 400, HOP = 160, N = 512, win = new Float32Array(FL);
+    for (let i = 0; i < FL; i++) win[i] = 0.54 - 0.46 * Math.cos(2 * Math.PI * i / (FL - 1));
+    const starts = [], en = [];
+    for (let s = 0; s + FL <= x.length; s += HOP) { let e = 0; for (let i = 0; i < FL; i += 4) e += x[s + i] * x[s + i]; starts.push(s); en.push(e); }
+    if (starts.length < 40) return null;
+    const thr = en.slice().sort((a, b) => a - b)[Math.floor(en.length * 0.4)];
+    const re = new Float32Array(N), im = new Float32Array(N), feats = [];
+    for (let f = 0; f < starts.length; f++) {
+      if (en[f] <= thr) continue;
+      const s = starts[f]; re.fill(0); im.fill(0);
+      for (let i = 0; i < FL; i++) re[i] = (x[s + i] - (i ? 0.97 * x[s + i - 1] : 0)) * win[i];
+      fft(re, im);
+      const pw = new Float32Array(N / 2 + 1); for (let k = 0; k <= N / 2; k++) pw[k] = re[k] * re[k] + im[k] * im[k];
+      const lm = MEL.map((row) => { let a = 0; for (let k = 0; k < row.length; k++) if (row[k]) a += row[k] * pw[k]; return Math.log(a + 1e-9); });
+      const c = []; for (let k = 1; k <= 12; k++) { let a = 0; for (let m = 0; m < 26; m++) a += lm[m] * Math.cos(Math.PI * k * (m + 0.5) / 26); c.push(a); }
+      feats.push(c);
+    }
+    if (feats.length < 30) return null;
+    const mu = [], sd = [];
+    for (let d = 0; d < 12; d++) { let m = 0; for (const c of feats) m += c[d]; m /= feats.length; let v = 0; for (const c of feats) v += (c[d] - m) * (c[d] - m); mu.push(m); sd.push(Math.sqrt(v / feats.length)); }
+    return mu.concat(sd);
+  }
+  function vpBuild(vs) {
+    const n = vs.length, D = vs[0].length, mu = new Array(D).fill(0);
+    for (const v of vs) for (let i = 0; i < D; i++) mu[i] += v[i] / n;
+    const sd = mu.map((m, i) => Math.sqrt(vs.reduce((a, v) => a + (v[i] - m) * (v[i] - m), 0) / Math.max(1, n - 1)));
+    const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+    const f1 = 0.5 * med(sd.slice(0, 12)), f2 = 0.5 * med(sd.slice(12));
+    const s = sd.map((v, i) => Math.max(v, i < 12 ? f1 : f2, 1e-3));
+    const dist = (v, m) => Math.sqrt(v.reduce((a, x, i) => a + ((x - m[i]) / s[i]) * ((x - m[i]) / s[i]), 0) / D);
+    const loo = vs.map((v, j) => { const m = new Array(D).fill(0); vs.forEach((w, k) => { if (k !== j) for (let i = 0; i < D; i++) m[i] += w[i] / (n - 1); }); return dist(v, m); });
+    const lm = loo.reduce((a, b) => a + b, 0) / n, ls = Math.sqrt(loo.reduce((a, b) => a + (b - lm) * (b - lm), 0) / n);
+    return { mu, s, thr: Math.max(lm + 3 * ls, Math.max.apply(null, loo) * 1.5, 1.4), n };
+  }
+  function vpDist(v, p) { let a = 0; for (let i = 0; i < v.length; i++) a += ((v[i] - p.mu[i]) / p.s[i]) * ((v[i] - p.mu[i]) / p.s[i]); return Math.sqrt(a / v.length); }
+
+  function vpUI() {
+    $("voiceLockBtn").textContent = !VP.print ? "VOICE LOCK: NO PRINT" : VP.lock ? "VOICE LOCK: ON" : "VOICE LOCK: OFF";
+    $("enrollVoiceBtn").textContent = VP.print ? "RE-ENROLL MY VOICE" : "ENROLL MY VOICE";
+  }
+  function vpEnrollSample(blocks, sr, voicedMs) {
+    const E = VP.enrolling; if (!E) return;
+    const v = voicedMs >= 1200 ? voiceVec(resample16k(blocks, sr)) : null;
+    if (!v) { setStatus("listening", `ENROLL // SAY A FULL SENTENCE (${E.vs.length}/${VP_NEED})`); return; }
+    E.vs.push(v);
+    if (E.vs.length < VP_NEED) { setStatus("listening", `ENROLL // ${E.vs.length}/${VP_NEED} OK. NEXT SENTENCE`); return; }
+    VP.print = vpBuild(E.vs); VP.enrolling = null; VP.lock = true;
+    try { localStorage.setItem(VP_KEY, JSON.stringify(VP.print)); localStorage.setItem("VENNELA_LOCK", "on"); } catch {}
+    vpUI(); if (!S.wake) autoStop();
+    const m = "Got your voice, Naveen. Voice lock is on, so I'll ignore other voices and background talk.";
+    appendMsg("VENNELA", m); speak(m);
+  }
+  $("enrollVoiceBtn").onclick = async () => {
+    if (VP.enrolling) { VP.enrolling = null; if (!S.wake) autoStop(); setStatus("idle"); appendMsg("VENNELA", "Enrollment cancelled."); return; }
+    await autoStart(); if (!AUTO.on) return;
+    VP.enrolling = { vs: [] };
+    appendMsg("VENNELA", `Voice enrollment: say ${VP_NEED} different sentences in your normal voice, pausing about a second between them. Use a quiet room. Tap ENROLL again to cancel.`);
+    setStatus("listening", `ENROLL // 0/${VP_NEED}. SPEAK A SENTENCE`);
+  };
+  $("voiceLockBtn").onclick = () => {
+    if (!VP.print) { appendMsg("VENNELA", "Enroll your voice first, then I can lock onto it."); return; }
+    VP.lock = !VP.lock; try { localStorage.setItem("VENNELA_LOCK", VP.lock ? "on" : "off"); } catch {} vpUI();
+  };
+  $("clearVoiceBtn").onclick = () => { VP.print = null; try { localStorage.removeItem(VP_KEY); } catch {} vpUI(); appendMsg("VENNELA", "Your voice print is forgotten."); };
+  vpUI();
+
   $("keyBtn").onclick = () => $("keyDrawer").classList.toggle("open");
   $("saveKeyBtn").onclick = () => { syncKey(); $("keyDrawer").classList.remove("open"); };
   $("apiKey").oninput = syncKey;
@@ -602,43 +836,23 @@
     if (S.wake) {
       if (USE_CLAP_GUARD) window.VENNELA.Guard?.startClapListener(onClapDetected);
       S.recFails = 0;
-      if (S.muted) listen(true);
-      else speak(window.VENNELA.Guard?.hasPrint()
-        ? "Wake word mode active. Say my name or clap twice. I will favor your enrolled voice for commands."
-        : "Wake word mode active. Say my name or clap twice whenever you need me.");
+      if (USE_AUTO_ENGINE) autoStart();
+      if (S.muted) { if (!USE_AUTO_ENGINE) listen(true); }
+      else speak("Wake word mode active. Say my name whenever you need me.");
     } else {
       window.VENNELA.Guard?.stopClapListener();
-      killRec();
+      killRec(); autoStop();
       if (S.mode === "listening") setStatus("idle");
     }
   };
-  if ($("enrollVoiceBtn")) {
-    $("enrollVoiceBtn").onclick = async () => {
-      const btn = $("enrollVoiceBtn");
-      btn.disabled = true; btn.textContent = "LISTENING 4s...";
-      appendMsg("VENNELA", "Say a sentence or two, naturally, for the next 4 seconds so I can learn your voice.");
-      try {
-        await window.VENNELA.Guard.enroll(4);
-        appendMsg("VENNELA", "Got it. I will favor your voice for wake-word commands from now on. This is a soft filter, not a lock \u2014 you can re-enroll anytime.");
-        btn.textContent = "RE-ENROLL VOICE";
-      } catch (e) {
-        appendMsg("VENNELA", "Couldn't get a clear sample: " + (e.message || "try again closer to the mic."));
-        btn.textContent = "ENROLL VOICE";
-      } finally { btn.disabled = false; }
-    };
-    if (window.VENNELA.Guard?.hasPrint()) $("enrollVoiceBtn").textContent = "RE-ENROLL VOICE";
-  }
-  if ($("clearVoiceBtn")) {
-    $("clearVoiceBtn").onclick = () => {
-      window.VENNELA.Guard?.clearPrint();
-      if ($("enrollVoiceBtn")) $("enrollVoiceBtn").textContent = "ENROLL VOICE";
-      appendMsg("VENNELA", "Cleared your enrolled voice sample.");
-    };
-  }
   $("sendBtn").onclick = () => send();
   $("prompt").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
-  $("micBtn").onclick = () => listen(false);
-  $("neuralCore").onclick = () => { if (S.speaking) { stopSpeaking(); return; } listen(false); };
+  const tapToTalk = () => {
+    if (AUTO.on) { S.convoUntil = Date.now() + 10000; beep(820, 0.05); setStatus("listening", "AUTO // GO AHEAD, I'M LISTENING"); return; }
+    listen(false);
+  };
+  $("micBtn").onclick = tapToTalk;
+  $("neuralCore").onclick = () => { if (S.speaking) { stopSpeaking(); return; } tapToTalk(); };
   $("voiceBtn").onclick = () => speak(greetText());
   $("muteBtn").onclick = () => { S.muted = !S.muted; if (S.muted) stopSpeaking(); $("muteBtn").textContent = S.muted ? "UNMUTE" : "MUTE"; };
   $("clrBtn").onclick = () => { S.history = []; S.summary = ""; try { localStorage.removeItem(K_VMH); localStorage.removeItem(K_SUM); } catch {} $("feed").textContent = ""; appendMsg("VENNELA", "Chat cleared. Your saved memories, tasks, and notes are safe."); };
@@ -692,81 +906,6 @@
   [`Neural core initialised. ${S.memory.length} memories loaded${S.history.length ? ", previous conversation restored" : ""}.`, greetText()]
     .forEach((line, i) => setTimeout(() => appendMsg("VENNELA // BOOT", line), 450 * (i + 1)));
 
-  // 3D Fiery Golden-Amber Neural Sphere & Gyroscope
-  const cv = $("neuralCore"), gv = $("miniGyro"), ctx = cv.getContext("2d"), gctx = gv.getContext("2d");
-  resizeCore = () => {
-    const dpr = Math.min(devicePixelRatio || 1, 2), r = cv.getBoundingClientRect();
-    const w = Math.max(220, Math.round(r.width)), h = Math.max(220, Math.round(r.height));
-    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  };
-  resizeCore(); addEventListener("resize", resizeCore);
-
-  const nodes = [], edges = [];
-  const shell = (cnt, r0, r1, id) => {
-    const ga = Math.PI * (3 - Math.sqrt(5));
-    for (let i = 0; i < cnt; i++) {
-      const y = 1 - (i / Math.max(1, cnt - 1)) * 2, ry = Math.sqrt(Math.max(0, 1 - y * y)), th = ga * i + id * 1.1;
-      const r = r0 + (r1 - r0) * (((i * 73) % 100) / 100);
-      nodes.push({ x: Math.cos(th) * ry * r, y: y * r, z: Math.sin(th) * ry * r, s: id, sz: id === 0 ? 1.85 : id === 1 ? 1.45 : 1.15, sp: id === 2 && i % 3 === 0 ? 1.14 + (i % 5) * 0.025 : 0, ph: i * 0.45 });
-    }
-  };
-  shell(46, 0.24, 0.45, 0); shell(96, 0.54, 0.78, 1); shell(90, 0.84, 1.0, 2);
-  for (let i = 0; i < nodes.length; i++) {
-    let k = 0;
-    for (let j = i + 1; j < nodes.length; j++) {
-      if (Math.abs(nodes[i].s - nodes[j].s) > 1) continue;
-      if (Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y, nodes[i].z - nodes[j].z) < (nodes[i].s === 0 ? 0.34 : 0.36)) { edges.push([i, j, nodes[i].s]); if (++k >= 3) break; }
-    }
-  }
-
-  let rotY = 0, rotX = 0.28, rotZ = 0;
-  const proj = (x, y, z, cx, cy, rad, cY, sY, cX, sX) => {
-    const x1 = x * cY - z * sY, z1 = x * sY + z * cY, y2 = y * cX - z1 * sX, z2 = y * sX + z1 * cX, sc = 3.1 / (3.1 + z2);
-    return { sx: cx + x1 * rad * sc, sy: cy + y2 * rad * sc, z: z2, sc };
-  };
-  function render(now) {
-    const r = cv.getBoundingClientRect(), w = Math.max(220, r.width), h = Math.max(220, r.height), cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.39;
-    const spd = S.mode === "thinking" ? 2.5 : S.mode === "speaking" ? 1.85 : S.mode === "listening" ? 1.5 : 1;
-    rotY += 0.0055 * spd; rotX = 0.25 + Math.sin(now * 0.0007) * 0.22; rotZ += 0.002 * spd;
-
-    ctx.globalCompositeOperation = "source-over"; ctx.clearRect(0, 0, w, h);
-    const bg = ctx.createRadialGradient(cx, cy, R * 0.12, cx, cy, R * 1.24);
-    bg.addColorStop(0, "rgba(255,150,20,.28)"); bg.addColorStop(0.6, "rgba(180,65,0,.14)"); bg.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2); ctx.fill();
-
-    ctx.globalCompositeOperation = "lighter";
-    const cY = Math.cos(rotY), sY = Math.sin(rotY), cX = Math.cos(rotX), sX = Math.sin(rotX);
-    const br = S.mode === "speaking" ? 1 + Math.sin(now * 0.022) * 0.055 : S.mode === "thinking" ? 1 + Math.sin(now * 0.014) * 0.035 : 1 + Math.sin(now * 0.003) * 0.015;
-    const pts = nodes.map((n) => { const p = br + Math.sin(now * 0.004 + n.ph) * 0.022; return proj(n.x * p, n.y * p, n.z * p, cx, cy, R, cY, sY, cX, sX); });
-
-    for (const [a, b, sh] of edges) {
-      const p1 = pts[a], p2 = pts[b], al = Math.max(0.06, Math.min(0.62, (1.15 - (p1.z + p2.z) * 0.45) * 0.42));
-      ctx.strokeStyle = sh === 0 ? `rgba(255,200,95,${al})` : sh === 1 ? `rgba(255,130,18,${al * 0.85})` : `rgba(235,92,10,${al * 0.72})`;
-      ctx.lineWidth = sh === 0 ? 1.15 : 0.85; ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
-    }
-    for (let k = 0; k < 3; k++) {
-      ctx.save(); ctx.translate(cx, cy); ctx.rotate(rotY * (k % 2 ? -0.85 : 1.1) + k * 1.15); ctx.scale(1, 0.52 + k * 0.16);
-      ctx.strokeStyle = k === 0 ? "rgba(255,220,130,.75)" : "rgba(255,132,18,.45)"; ctx.lineWidth = k === 0 ? 3.2 : 2;
-      ctx.shadowColor = "#ff8c00"; ctx.shadowBlur = 14; ctx.beginPath(); ctx.arc(0, 0, R * (0.48 + k * 0.18) * br, 0.2, Math.PI * 1.35); ctx.stroke(); ctx.restore();
-    }
-    for (let i = 0; i < nodes.length; i++) {
-      const n = nodes[i], p = pts[i], al = Math.max(0.14, Math.min(0.95, 0.78 - p.z * 0.45));
-      if (n.sp) { const sp = proj(n.x * n.sp * br, n.y * n.sp * br, n.z * n.sp * br, cx, cy, R, cY, sY, cX, sX); ctx.strokeStyle = `rgba(255,145,30,${al * 0.55})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(p.sx, p.sy); ctx.lineTo(sp.sx, sp.sy); ctx.stroke(); }
-      ctx.fillStyle = n.s === 0 ? `rgba(255,232,160,${al})` : `rgba(255,150,32,${al})`;
-      ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.max(0.8, n.sz * p.sc), 0, Math.PI * 2); ctx.fill();
-    }
-    const cs = R * (S.mode === "speaking" ? 0.34 : 0.27) * br;
-    const nuc = ctx.createRadialGradient(cx, cy, 1, cx, cy, cs);
-    nuc.addColorStop(0, "rgba(255,255,240,1)"); nuc.addColorStop(0.25, "rgba(255,215,110,.92)"); nuc.addColorStop(0.6, "rgba(255,125,10,.48)"); nuc.addColorStop(1, "rgba(255,80,0,0)");
-    ctx.fillStyle = nuc; ctx.beginPath(); ctx.arc(cx, cy, cs, 0, Math.PI * 2); ctx.fill();
-
-    gctx.clearRect(0, 0, gv.width, gv.height); gctx.save(); gctx.translate(gv.width / 2, gv.height / 2);
-    gctx.rotate(now * 0.0012); gctx.strokeStyle = "rgba(255,165,50,.78)"; gctx.lineWidth = 2; gctx.beginPath(); gctx.arc(0, 0, 32, 0, Math.PI * 1.45); gctx.stroke();
-    gctx.rotate(-now * 0.0026); gctx.strokeStyle = "#ffd27d"; gctx.lineWidth = 2.4; gctx.beginPath(); gctx.arc(0, 0, 16, 0, Math.PI * 2); gctx.stroke();
-    gctx.restore();
-    requestAnimationFrame(render);
-  }
-  requestAnimationFrame(render);
 })();
     
     
