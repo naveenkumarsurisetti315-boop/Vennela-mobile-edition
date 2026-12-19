@@ -226,12 +226,12 @@
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
   }
-  
+
   function afterSpeak() {
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
     if (S.wake && !S.busy && !S.muted) {
-      setTimeout(() => S.wake && !S.busy && !S.speaking && !speechSynthesis?.speaking && listen(true), 450);
+      scheduleListen(450);
     }
   }
 
@@ -370,7 +370,7 @@
     const emo = emotionOf(raw);
     const clean = window.VENNELA.Persona.toRawText(String(raw || "").replace(/```[\s\S]*?```/g, " Code is ready on your screen. ")).slice(0, 900).trim();
     if (!clean) return;
-    try { S.rec?.abort(); } catch {}
+    killRec();
     stopSpeaking();
 
     const ctrl = new AbortController();
@@ -503,32 +503,87 @@
       const msg = `Connection issue: ${err.message || "Unknown error"}`;
       appendMsg("VENNELA", msg);
       speak(err.isKey ? "Your API key looks invalid. Please paste a fresh key." : "I could not connect right now. Check the message on screen.");
-    } finally { S.abort = null; }
+    } finally { S.abort = null; if (S.wake && S.muted) scheduleListen(400); }
   }
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Set true only if you want double-clap + rough voice-print. It opens a SECOND mic stream that
+  // fights the browser's speech recognition on Android, which made the mic flicker on/off.
+  const USE_CLAP_GUARD = false;
+
+  // Stop the current recognizer on purpose. Clearing S.rec FIRST makes its onend/onerror ignore the stop,
+  // so the old listener can never restart a new one (that ping-pong was the on/off flicker).
+  function killRec() {
+    clearTimeout(S.recT);
+    const r = S.rec; S.rec = null;
+    try { r?.abort(); } catch {}
+  }
+  function scheduleListen(ms = 350) {
+    clearTimeout(S.recT);
+    if (!S.wake) return;
+    S.recT = setTimeout(() => {
+      if (S.wake && !S.rec && !S.busy && !S.speaking && !speechSynthesis?.speaking) listen(true);
+    }, ms);
+  }
+
   function listen(wake = false) {
     if (!SR) { if (!wake) appendMsg("VENNELA", "Voice input requires Chrome."); return; }
     if (S.busy || S.speaking || speechSynthesis?.speaking) return;
-    try { S.rec?.abort(); } catch {}
-    const r = new SR(); r.lang = "en-IN"; r.interimResults = false; S.rec = r;
+    killRec();
+    const r = new SR();
+    r.lang = "en-IN"; r.maxAlternatives = 1; r.interimResults = false;
+    r.continuous = !!wake;               // auto mode keeps ONE session open instead of restarting per phrase
+    S.rec = r;
+    const t0 = Date.now();
+    let heard = false, fatal = false;
     setStatus("listening", wake ? "AUTO // SAY VENNELA" : "AUDIO CAPTURE // LISTENING");
+
     r.onresult = (e) => {
-      const sp = String(e.results?.[0]?.[0]?.transcript || "").trim(); if (!sp) return;
-      if (wake) {
-        if (!WAKE_TEST.test(sp)) return;
-        if (window.VENNELA.Guard?.hasPrint() && !window.VENNELA.Guard.matchesEnrolledVoice()) {
-          logTool("VOICE GUARD", "Wake phrase heard but voice did not match enrolled print \u2014 ignored.");
+      if (S.rec !== r) return;
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (!e.results[i].isFinal) continue;
+        const sp = String(e.results[i][0]?.transcript || "").trim();
+        if (!sp) continue;
+        heard = true; S.recFails = 0;
+        if (wake) {
+          if (!WAKE_TEST.test(sp)) continue;
+          if (USE_CLAP_GUARD && window.VENNELA.Guard?.hasPrint() && !window.VENNELA.Guard.matchesEnrolledVoice()) {
+            logTool("VOICE GUARD", "Wake phrase heard but voice did not match enrolled print \u2014 ignored.");
+            continue;
+          }
+          const cmd = sp.replace(WAKE_STRIP, "").trim();
+          killRec();                       // finished listening; the reply's speech re-arms auto mode
+          cmd ? send(cmd) : speak(ACKS[Math.floor(Math.random() * ACKS.length)]);
           return;
         }
-        const cmd = sp.replace(WAKE_STRIP, "").trim();
-        cmd ? send(cmd) : speak(ACKS[Math.floor(Math.random() * ACKS.length)]);
-      } else { $("prompt").value = sp; send(sp); }
+        $("prompt").value = sp; send(sp);
+      }
     };
-    r.onerror = () => { if (S.mode === "listening") setStatus("idle"); };
-    r.onend = () => { if (S.mode === "listening") setStatus("idle"); if (S.wake && !S.busy && !S.speaking && !speechSynthesis?.speaking) setTimeout(() => S.wake && !S.busy && !S.speaking && listen(true), 450); };
-    try { r.start(); } catch { setStatus("idle"); }
+    r.onerror = (e) => {
+      if (S.rec !== r) return;
+      const err = e && e.error;
+      if (err === "not-allowed" || err === "service-not-allowed") {
+        fatal = true; S.wake = false; killRec();
+        $("wakeBtn").textContent = "AUTO: OFF"; $("wakeBtn").classList.remove("on");
+        setStatus("idle");
+        appendMsg("VENNELA", "Microphone permission is blocked for this page. Allow the mic in Chrome's site settings, then turn AUTO on again.");
+      } else if (err === "audio-capture") {
+        S.recFails = (S.recFails || 0) + 3;   // another app/tab is holding the mic: back off
+      }
+    };
+    r.onend = () => {
+      if (S.rec !== r) return;               // replaced or stopped on purpose: do nothing
+      S.rec = null;
+      if (fatal) return;
+      if (S.wake) {
+        // Very short sessions with no speech = trouble: slow down instead of rapid on/off.
+        if (!heard && Date.now() - t0 < 1500) S.recFails = (S.recFails || 0) + 1; else if (heard) S.recFails = 0;
+        scheduleListen(Math.min(300 * Math.pow(2, S.recFails || 0), 5000));
+        // keep the AUTO label steady while waiting to re-arm (no idle/listening flicker)
+      } else if (S.mode === "listening") setStatus("idle");
+    };
+    try { r.start(); } catch { S.rec = null; if (S.wake) scheduleListen(1500); else setStatus("idle"); }
   }
-  
+
   $("keyBtn").onclick = () => $("keyDrawer").classList.toggle("open");
   $("saveKeyBtn").onclick = () => { syncKey(); $("keyDrawer").classList.remove("open"); };
   $("apiKey").oninput = syncKey;
@@ -545,14 +600,15 @@
     $("wakeBtn").textContent = S.wake ? "AUTO: ON" : "AUTO: OFF";
     $("wakeBtn").classList.toggle("on", S.wake);
     if (S.wake) {
-      window.VENNELA.Guard?.startClapListener(onClapDetected);
+      if (USE_CLAP_GUARD) window.VENNELA.Guard?.startClapListener(onClapDetected);
+      S.recFails = 0;
       if (S.muted) listen(true);
       else speak(window.VENNELA.Guard?.hasPrint()
         ? "Wake word mode active. Say my name or clap twice. I will favor your enrolled voice for commands."
         : "Wake word mode active. Say my name or clap twice whenever you need me.");
     } else {
       window.VENNELA.Guard?.stopClapListener();
-      try { S.rec?.abort(); } catch {}
+      killRec();
       if (S.mode === "listening") setStatus("idle");
     }
   };
