@@ -90,7 +90,7 @@
   }
 
   function renderSimple(id, cnt, arr, empty, onDel) {
-    const el = $(id); el.textContent = ""; $(cnt).textContent = arr.length;
+  	const el = $(id); el.textContent = ""; $(cnt).textContent = arr.length;
     if (!arr.length) { const d = document.createElement("div"); d.className = "litem"; d.style.color = "var(--mut)"; d.textContent = empty; el.appendChild(d); return; }
     arr.forEach((txt, i) => {
       const r = document.createElement("div"); r.className = "litem";
@@ -226,7 +226,7 @@
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
   }
-
+  
   function afterSpeak() {
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
@@ -413,8 +413,8 @@
       : "Paste your Gemini key to activate";
     if (ok) { try { localStorage.setItem(K.API, k); } catch {} window.VENNELA.Brain.resetHealth(); }
     try {
-      if (ek) localStorage.setItem(K.EL_KEY, ek); else localStorage.removeItem(K.EL_KEY);
-      if (ev) localStorage.setItem(K.EL_VOICE, ev); else localStorage.removeItem(K.EL_VOICE);
+    	if (ek) localStorage.setItem(K.EL_KEY, ek); else localStorage.removeItem(K.EL_KEY);
+    	if (ev) localStorage.setItem(K.EL_VOICE, ev); else localStorage.removeItem(K.EL_VOICE);
     } catch {}
   }
   try {
@@ -516,6 +516,10 @@
       const sp = String(e.results?.[0]?.[0]?.transcript || "").trim(); if (!sp) return;
       if (wake) {
         if (!WAKE_TEST.test(sp)) return;
+        if (window.VENNELA.Guard?.hasPrint() && !window.VENNELA.Guard.matchesEnrolledVoice()) {
+          logTool("VOICE GUARD", "Wake phrase heard but voice did not match enrolled print \u2014 ignored.");
+          return;
+        }
         const cmd = sp.replace(WAKE_STRIP, "").trim();
         cmd ? send(cmd) : speak(ACKS[Math.floor(Math.random() * ACKS.length)]);
       } else { $("prompt").value = sp; send(sp); }
@@ -524,14 +528,57 @@
     r.onend = () => { if (S.mode === "listening") setStatus("idle"); if (S.wake && !S.busy && !S.speaking && !speechSynthesis?.speaking) setTimeout(() => S.wake && !S.busy && !S.speaking && listen(true), 450); };
     try { r.start(); } catch { setStatus("idle"); }
   }
-
+  
   $("keyBtn").onclick = () => $("keyDrawer").classList.toggle("open");
   $("saveKeyBtn").onclick = () => { syncKey(); $("keyDrawer").classList.remove("open"); };
   $("apiKey").oninput = syncKey;
   if ($("elKey")) $("elKey").oninput = syncKey;
   if ($("elVoice")) $("elVoice").oninput = syncKey;
   $("moodBadge").onclick = () => { const nxt = MOODS[(MOODS.indexOf(window.VENNELA.Persona.mood) + 1) % MOODS.length]; window.VENNELA.Persona.setMood(nxt); setMoodUI(nxt); beep(720, 0.05); };
-  $("wakeBtn").onclick = () => { S.wake = !S.wake; $("wakeBtn").textContent = S.wake ? "AUTO: ON" : "AUTO: OFF"; $("wakeBtn").classList.toggle("on", S.wake); if (S.wake) { if (S.muted) listen(true); else speak("Wake word mode active. Say my name whenever you need me."); } else { try { S.rec?.abort(); } catch {} if (S.mode === "listening") setStatus("idle"); } };
+  function onClapDetected() {
+    if (S.busy || S.speaking) return;
+    beep(820, 0.05);
+    listen(false);
+  }
+  $("wakeBtn").onclick = () => {
+    S.wake = !S.wake;
+    $("wakeBtn").textContent = S.wake ? "AUTO: ON" : "AUTO: OFF";
+    $("wakeBtn").classList.toggle("on", S.wake);
+    if (S.wake) {
+      window.VENNELA.Guard?.startClapListener(onClapDetected);
+      if (S.muted) listen(true);
+      else speak(window.VENNELA.Guard?.hasPrint()
+        ? "Wake word mode active. Say my name or clap twice. I will favor your enrolled voice for commands."
+        : "Wake word mode active. Say my name or clap twice whenever you need me.");
+    } else {
+      window.VENNELA.Guard?.stopClapListener();
+      try { S.rec?.abort(); } catch {}
+      if (S.mode === "listening") setStatus("idle");
+    }
+  };
+  if ($("enrollVoiceBtn")) {
+    $("enrollVoiceBtn").onclick = async () => {
+      const btn = $("enrollVoiceBtn");
+      btn.disabled = true; btn.textContent = "LISTENING 4s...";
+      appendMsg("VENNELA", "Say a sentence or two, naturally, for the next 4 seconds so I can learn your voice.");
+      try {
+        await window.VENNELA.Guard.enroll(4);
+        appendMsg("VENNELA", "Got it. I will favor your voice for wake-word commands from now on. This is a soft filter, not a lock \u2014 you can re-enroll anytime.");
+        btn.textContent = "RE-ENROLL VOICE";
+      } catch (e) {
+        appendMsg("VENNELA", "Couldn't get a clear sample: " + (e.message || "try again closer to the mic."));
+        btn.textContent = "ENROLL VOICE";
+      } finally { btn.disabled = false; }
+    };
+    if (window.VENNELA.Guard?.hasPrint()) $("enrollVoiceBtn").textContent = "RE-ENROLL VOICE";
+  }
+  if ($("clearVoiceBtn")) {
+    $("clearVoiceBtn").onclick = () => {
+      window.VENNELA.Guard?.clearPrint();
+      if ($("enrollVoiceBtn")) $("enrollVoiceBtn").textContent = "ENROLL VOICE";
+      appendMsg("VENNELA", "Cleared your enrolled voice sample.");
+    };
+  }
   $("sendBtn").onclick = () => send();
   $("prompt").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
   $("micBtn").onclick = () => listen(false);
@@ -666,5 +713,4 @@
   requestAnimationFrame(render);
 })();
     
-
- 
+    
