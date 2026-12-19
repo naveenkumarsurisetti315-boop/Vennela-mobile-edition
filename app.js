@@ -335,7 +335,7 @@
 
   async function ttsGemini(text, emo, ctrl) {
     const key = ($("apiKey")?.value || "").replace(/\s+/g, "");
-    if (!key) return null;
+    if (!key || Date.now() < (S.geminiOffUntil || 0)) return null;
     setStatus("speaking", "GEMINI // GENERATING VOICE");
     const lang = /[\u0C00-\u0C7F]/.test(text) ? " in Telugu" : "";
     const prompt = `Say${lang} ${EMO_STYLE[emo] || EMO_STYLE.caring}: ${text}`;
@@ -352,7 +352,11 @@
         }),
         signal: ctrl.signal
       });
-      if (!res.ok) { logTool("GEMINI TTS", `HTTP ${res.status}`); return null; }
+      if (!res.ok) {
+        logTool("GEMINI TTS", res.status === 429 ? "Rate limit hit \u2014 pausing Gemini voice for 60s" : `HTTP ${res.status}`);
+        if (res.status === 429) S.geminiOffUntil = Date.now() + 60 * 1000;
+        return null;
+      }
       const data = await res.json();
       const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
       if (!part) { logTool("GEMINI TTS", "No audio returned"); return null; }
