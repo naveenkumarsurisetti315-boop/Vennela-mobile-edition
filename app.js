@@ -309,36 +309,54 @@
     return new Blob([buf], { type: "audio/wav" });
   }
 
+  // Tries several Gemini TTS models; remembers the first one that works.
+  const TTS_MODELS = [GEMINI_TTS_MODEL, "gemini-2.5-flash-tts", "gemini-2.5-pro-preview-tts", "gemini-3.1-flash-tts-preview"];
+  let goodModel = null;
   async function ttsGemini(text, emo, ctrl) {
     const key = ($("apiKey")?.value || "").replace(/\s+/g, "");
     if (!key) return null;
     setStatus("speaking", "GEMINI // GENERATING VOICE");
     const lang = /[\u0C00-\u0C7F]/.test(text) ? " in Telugu" : "";
     const prompt = `Say${lang} ${EMO_STYLE[emo] || EMO_STYLE.caring}: ${text}`;
-    try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent?key=${encodeURIComponent(key)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_VOICE } } }
-          }
-        }),
-        signal: ctrl.signal
-      });
-      if (!res.ok) { logTool("GEMINI TTS", `HTTP ${res.status}`); return null; }
-      const data = await res.json();
-      const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
-      if (!part) { logTool("GEMINI TTS", "No audio returned"); return null; }
-      const rate = Number(/rate=(\d+)/.exec(part.inlineData.mimeType || "")?.[1]) || 24000;
-      return { blob: pcmToWav(part.inlineData.data, rate), label: "GEMINI" };
-    } catch (e) {
-      if (e.name === "AbortError") throw e;
-      logTool("GEMINI TTS", e.message || "Connection error");
-      return null;
+    const body = JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_VOICE } } }
+      }
+    });
+    const order = goodModel ? [goodModel] : TTS_MODELS;
+    for (const model of order) {
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body, signal: ctrl.signal
+        });
+        if (!res.ok) {
+          let msg = ""; try { msg = (await res.json())?.error?.message || ""; } catch {}
+          logTool("GEMINI TTS", `${model} -> HTTP ${res.status} ${msg}`.slice(0, 160));
+          if (goodModel) goodModel = null;
+          if (res.status === 429) return null;   // quota: other models won't help
+          continue;                              // 400/403/404: try next model
+        }
+        const data = await res.json();
+        const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
+        if (!part) { logTool("GEMINI TTS", `${model}: no audio returned`); continue; }
+        goodModel = model;
+        const mime = part.inlineData.mimeType || "";
+        if (/wav/i.test(mime)) {
+          const bin = atob(part.inlineData.data), u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          return { blob: new Blob([u8], { type: "audio/wav" }), label: "GEMINI" };
+        }
+        const rate = Number(/rate=(\d+)/.exec(mime)?.[1]) || 24000;
+        return { blob: pcmToWav(part.inlineData.data, rate), label: "GEMINI" };
+      } catch (e) {
+        if (e.name === "AbortError") throw e;
+        logTool("GEMINI TTS", e.message || "Connection error");
+        return null;
+      }
     }
+    return null;
   }
 
   function splitSpeech(t) {
@@ -909,3 +927,4 @@
 })();
     
     
+  
