@@ -211,7 +211,10 @@
     return best;
   }
 
+    const USE_GEMINI_TTS = false; // false = instant voice (~0.1s), true = Gemini AI voice (2-5s wait)
+
   function stopSpeaking() {
+    speakBrowser._seq = (speakBrowser._seq || 0) + 1;
     try { S.ttsAbort?.abort(); } catch {}
     S.ttsAbort = null;
     if (S.audio) {
@@ -226,56 +229,114 @@
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
   }
-  
+
   function afterSpeak() {
     S.speaking = false;
     if (S.mode === "speaking") setStatus("idle");
     if (S.wake && !S.busy && !S.muted) {
-      setTimeout(() => S.wake && !S.busy && !S.speaking && !speechSynthesis?.speaking && listen(true), 450);
+      setTimeout(() => S.wake && !S.busy && !S.speaking && !speechSynthesis?.speaking && listen(true), 350);
     }
   }
 
-  function speakBrowser(clean) {
-  if (S.muted || !("speechSynthesis" in window)) { afterSpeak(); return; }
-  speechSynthesis.cancel();
-
-  const cleanText = String(clean || "").replace(/[*_#`~]/g, "").trim();
-  if (!cleanText) { afterSpeak(); return; }
-
-  const u = new SpeechSynthesisUtterance(cleanText);
-  const voices = speechSynthesis.getVoices();
-
-  const isTelugu = /[\u0C00-\u0C7F]/.test(cleanText);
-  const targetLang = isTelugu ? "te-IN" : "en-IN";
-
-  const preferred =
-    voices.find(v => v.lang === targetLang && /Google|Natural|Online|Female|Neerja|Shruti/i.test(v.name)) ||
-    voices.find(v => v.lang === targetLang) ||
-    voices.find(v => v.lang.startsWith(isTelugu ? "te" : "en-IN")) ||
-    voices.find(v => v.lang.startsWith("en"));
-
-  if (preferred) u.voice = preferred;
-  u.lang = targetLang;
-  u.rate = isTelugu ? 0.98 : 1.02;
-  u.pitch = 1.06;
-
-  u.onstart = () => { S.speaking = true; setStatus("speaking"); };
-  u.onend = afterSpeak;
-  u.onerror = afterSpeak;
-
-  speechSynthesis.speak(u);
+  // ---- User-picked Android/browser voice (Settings -> populated once voices load) ----
+  const K_SYSVOICE = "VENNELA_SYSTEM_VOICE_NAME";
+  function populateVoicePicker() {
+    const sel = $("sysVoiceSel");
+    if (!sel || !("speechSynthesis" in window)) return;
+    const voices = speechSynthesis.getVoices();
+    if (!voices.length) return;
+    const saved = localStorage.getItem(K_SYSVOICE) || "";
+    sel.innerHTML = '<option value="">Auto (best Indian English + Telugu)</option>' +
+      voices.map(v => `<option value="${v.name}"${v.name === saved ? " selected" : ""}>${v.name} (${v.lang})</option>`).join("");
+  }
+  if ("speechSynthesis" in window) {
+    speechSynthesis.onvoiceschanged = populateVoicePicker;
+    populateVoicePicker();
+  }
+  if ($("sysVoiceSel")) {
+    $("sysVoiceSel").onchange = (e) => {
+      try { localStorage.setItem(K_SYSVOICE, e.target.value); } catch {}
+      if (e.target.value) speakBrowser("This is how I sound now, Naveen.", "playful");
+    };
   }
 
-
-  // Voice emotion -> ElevenLabs voice settings (lower stability = more expressive)
-  const EMO_SET = {
-    happy:   { stability: 0.32, similarity_boost: 0.8, style: 0.60 },
-    loving:  { stability: 0.40, similarity_boost: 0.8, style: 0.55 },
-    caring:  { stability: 0.50, similarity_boost: 0.8, style: 0.40 },
-    playful: { stability: 0.28, similarity_boost: 0.75, style: 0.70 },
-    serious: { stability: 0.65, similarity_boost: 0.8, style: 0.20 },
-    soft:    { stability: 0.55, similarity_boost: 0.85, style: 0.35 }
+  // Emotion-aware speed & pitch tuning for instant browser speech
+  const EMO_TUNE = {
+    happy:   { enRate: 1.03, teRate: 0.96, pitch: 1.03 },
+    loving:  { enRate: 0.94, teRate: 0.89, pitch: 0.97 },
+    caring:  { enRate: 0.93, teRate: 0.88, pitch: 0.96 },
+    playful: { enRate: 1.02, teRate: 0.95, pitch: 1.02 },
+    serious: { enRate: 0.98, teRate: 0.93, pitch: 0.94 },
+    soft:    { enRate: 0.88, teRate: 0.84, pitch: 0.93 }
   };
+
+  function speakBrowser(clean, emo = "playful") {
+    if (S.muted || !("speechSynthesis" in window)) { afterSpeak(); return; }
+    const seq = (speakBrowser._seq = (speakBrowser._seq || 0) + 1);
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+
+    const cleanText = String(clean || "").replace(/[*_#`~]/g, "").trim();
+    if (!cleanText) { afterSpeak(); return; }
+
+    const voices = speechSynthesis.getVoices();
+    const isTelugu = /[\u0C00-\u0C7F]/.test(cleanText);
+    const targetLang = isTelugu ? "te-IN" : "en-IN";
+    const langPrefix = isTelugu ? "te" : "en-IN";
+
+    const savedName = (() => { try { return localStorage.getItem(K_SYSVOICE) || ""; } catch { return ""; } })();
+    const savedVoice = savedName ? voices.find(v => v.name === savedName) : null;
+    // Only apply manual dropdown voice if it matches the language (keeps Telugu auto-switching intact)
+    const chosen = savedVoice && (
+      (isTelugu && savedVoice.lang.toLowerCase().startsWith("te")) ||
+      (!isTelugu && !savedVoice.lang.toLowerCase().startsWith("te"))
+    ) ? savedVoice : null;
+
+    // Prefer local on-device voices first for zero network lag
+    const localVoices = voices.filter(v => v.localService);
+    const pickFrom = (list) =>
+      list.find(v => v.lang === targetLang && /Female|Neerja|Shruti|Google/i.test(v.name)) ||
+      list.find(v => v.lang === targetLang) ||
+      list.find(v => v.lang.startsWith(langPrefix));
+
+    const preferred = chosen ||
+      pickFrom(localVoices) ||
+      pickFrom(voices) ||
+      localVoices.find(v => v.lang.startsWith("en")) ||
+      voices.find(v => v.lang.startsWith("en"));
+
+    const cfg = EMO_TUNE[emo] || EMO_TUNE.playful;
+    const chunks = cleanText
+      .replace(/([.!?।])\s+/g, "$1\n")
+      .split("\n")
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (!chunks.length) { afterSpeak(); return; }
+
+    S.speaking = true;
+    setStatus("speaking");
+
+    const finish = () => {
+      if (speakBrowser._seq !== seq) return;
+      afterSpeak();
+    };
+
+    chunks.forEach((part, idx) => {
+      const u = new SpeechSynthesisUtterance(part);
+      if (preferred) u.voice = preferred;
+      u.lang = chosen ? chosen.lang : targetLang;
+      u.rate = isTelugu ? cfg.teRate : cfg.enRate;
+      u.pitch = cfg.pitch;
+
+      if (idx === chunks.length - 1) {
+        u.onend = finish;
+        u.onerror = finish;
+      }
+      speechSynthesis.speak(u);
+    });
+  }
+
+  // Valid emotion tags for [EMO: ...] parsing
+  const EMO_SET = { happy: 1, loving: 1, caring: 1, playful: 1, serious: 1, soft: 1 };
   const MOOD_EMO = { playful: "playful", comfort: "caring", focus: "serious" };
   function emotionOf(raw) {
     const m = /\[EMO:\s*([a-z]+)\s*\]/i.exec(String(raw || ""));
@@ -283,9 +344,9 @@
     return EMO_SET[e] ? e : (MOOD_EMO[window.VENNELA.Persona.mood] || "caring");
   }
 
-  // ---- Voice engines: ElevenLabs (main) -> Gemini TTS (free backup) -> browser voice (last resort) ----
+  // Optional Gemini TTS engine (only runs if USE_GEMINI_TTS = true)
   const GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
-  const GEMINI_VOICE = "Leda"; // young female. Try: Aoede, Kore, Zephyr, Autonoe
+  const GEMINI_VOICE = "Leda";
   const EMO_STYLE = {
     happy:   "warmly and cheerfully, with a smile in your voice",
     loving:  "in a soft, loving, affectionate tone",
@@ -308,31 +369,6 @@
     return new Blob([buf], { type: "audio/wav" });
   }
 
-  async function ttsEleven(text, emo, ctrl) {
-    const elKey = ($("elKey")?.value || "").trim();
-    if (!elKey || Date.now() < (S.elOffUntil || 0)) return null;
-    const voiceId = ($("elVoice")?.value.trim()) || DEFAULT_VOICE;
-    setStatus("speaking", "ELEVENLABS // GENERATING VOICE");
-    try {
-      const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
-        method: "POST",
-        headers: { "xi-api-key": elKey, "Content-Type": "application/json", "Accept": "audio/mpeg" },
-        body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", voice_settings: { ...EMO_SET[emo], use_speaker_boost: true } }),
-        signal: ctrl.signal
-      });
-      if (!res.ok) {
-        logTool("ELEVENLABS", res.status === 401 ? "Key rejected / limit reached" : `HTTP ${res.status}`);
-        if ([401, 402, 429].includes(res.status)) S.elOffUntil = Date.now() + 10 * 60 * 1000; // skip for 10 min
-        return null;
-      }
-      return { blob: await res.blob(), label: "ELEVENLABS" };
-    } catch (e) {
-      if (e.name === "AbortError") throw e;
-      logTool("ELEVENLABS", e.message || "Connection error");
-      return null;
-    }
-  }
-
   async function ttsGemini(text, emo, ctrl) {
     const key = ($("apiKey")?.value || "").replace(/\s+/g, "");
     if (!key || Date.now() < (S.geminiOffUntil || 0)) return null;
@@ -353,18 +389,17 @@
         signal: ctrl.signal
       });
       if (!res.ok) {
-        logTool("GEMINI TTS", res.status === 429 ? "Rate limit hit \u2014 pausing Gemini voice for 60s" : `HTTP ${res.status}`);
+        logTool("GEMINI TTS", res.status === 429 ? "Rate limit hit — pausing Gemini voice for 60s" : `HTTP ${res.status}`);
         if (res.status === 429) S.geminiOffUntil = Date.now() + 60 * 1000;
         return null;
       }
       const data = await res.json();
       const part = data?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
-      if (!part) { logTool("GEMINI TTS", "No audio returned"); return null; }
+      if (!part) return null;
       const rate = Number(/rate=(\d+)/.exec(part.inlineData.mimeType || "")?.[1]) || 24000;
       return { blob: pcmToWav(part.inlineData.data, rate), label: "GEMINI" };
     } catch (e) {
       if (e.name === "AbortError") throw e;
-      logTool("GEMINI TTS", e.message || "Connection error");
       return null;
     }
   }
@@ -377,14 +412,19 @@
     try { S.rec?.abort(); } catch {}
     stopSpeaking();
 
+    if (!USE_GEMINI_TTS) {
+      speakBrowser(clean, emo);
+      return;
+    }
+
     const ctrl = new AbortController();
     S.ttsAbort = ctrl;
     S.speaking = true;
 
     try {
-      const out = (await ttsEleven(clean, emo, ctrl)) || (await ttsGemini(clean, emo, ctrl));
+      const out = await ttsGemini(clean, emo, ctrl);
       if (ctrl.signal.aborted || S.muted) return;
-      if (!out) return speakBrowser(clean);
+      if (!out) return speakBrowser(clean, emo);
 
       const url = URL.createObjectURL(out.blob);
       const audio = new Audio(url);
@@ -401,12 +441,13 @@
       await audio.play();
     } catch (err) {
       if (err.name === "AbortError") return;
-      logTool("VOICE", err.message || "Voice error");
-      speakBrowser(clean);
+      speakBrowser(clean, emo);
     } finally {
       if (S.ttsAbort === ctrl) S.ttsAbort = null;
     }
   }
+
+  
   function syncKey() {
     const k = $("apiKey").value.trim(), ok = k.length > 10;
     const ek = ($("elKey")?.value || "").trim(), ev = ($("elVoice")?.value || "").trim();
