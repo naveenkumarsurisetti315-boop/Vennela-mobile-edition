@@ -142,7 +142,20 @@
     saveTasks: () => { saveArr(K.TSK, S.tasks); renderTasks(); },
     saveNotes: () => { saveArr(K.NTS, S.notes); renderNotes(); },
     addTimer: (sec, lbl) => { S.timers.push({ end: Date.now() + sec * 1000, lbl }); renderTimers(); },
-    getTelemetry: () => ({ time: new Date().toLocaleTimeString(), online: navigator.onLine, battery: S.bat, model: S.model || "standby", latencyMs: S.ms, mood: window.VENNELA.Persona.mood, protocol: S.proto, timers: S.timers.length, tasks: S.tasks.length, notes: S.notes.length, memories: S.memory.length })
+    openActionLink: (url, label, autoOpen = true) => {
+      if (autoOpen) { try { window.open(url, "_blank", "noopener"); } catch {} }
+      const feed = $("feed"), card = document.createElement("div");
+      card.className = "entry";
+      const a = document.createElement("a");
+      a.href = url; a.target = "_blank"; a.rel = "noopener";
+      a.className = "pill on"; a.style.display = "inline-block"; a.style.textDecoration = "none";
+      a.textContent = label || "OPEN LINK";
+      card.appendChild(a);
+      feed.appendChild(card); feed.scrollTop = feed.scrollHeight;
+    },
+    getTelemetry: () => ({ time: new Date().toLocaleTimeString(), ...
+  };
+ () => ({ time: new Date().toLocaleTimeString(), online: navigator.onLine, battery: S.bat, model: S.model || "standby", latencyMs: S.ms, mood: window.VENNELA.Persona.mood, protocol: S.proto, timers: S.timers.length, tasks: S.tasks.length, notes: S.notes.length, memories: S.memory.length })
   };
   setInterval(() => {
     $("tTime").textContent = new Date().toLocaleTimeString([], { hour12: false });
