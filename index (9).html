@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script>
+    // On-screen diagnostic bar (catches JS errors, 404 script load failures, and unwired buttons).
+    (function () {
+      function showErr(msg) {
+        try {
+          var el = document.getElementById('vennelaErrBar');
+          if (!el) {
+            el = document.createElement('div');
+            el.id = 'vennelaErrBar';
+            el.style.cssText = 'position:fixed;bottom:0;left:0;right:0;background:#2a0000;color:#ff8080;font:12px monospace;padding:10px;z-index:999999;max-height:45%;overflow:auto;white-space:pre-wrap;border-top:2px solid #f00;';
+            (document.body || document.documentElement).appendChild(el);
+          }
+          el.textContent += (el.textContent ? '\n' : '') + msg;
+        } catch (_) {}
+      }
+      window.addEventListener('error', function (e) {
+        if (e.target && e.target.tagName === 'SCRIPT') {
+          showErr('SCRIPT LOAD FAILED (404/blocked): ' + (e.target.getAttribute('src') || '?'));
+        } else {
+          showErr('JS ERROR: ' + e.message + ' @ ' + (e.filename ? e.filename.split('/').pop() : '?') + ':' + e.lineno + ':' + e.colno);
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        showErr('PROMISE ERROR: ' + (e.reason && e.reason.message ? e.reason.message : e.reason));
+      });
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          var sb = document.getElementById('sendBtn');
+          if (sb && !sb.onclick) {
+            var loaded = [
+              'Persona:' + Boolean(window.VENNELA && window.VENNELA.Persona),
+              'Tools:' + Boolean(window.VENNELA && window.VENNELA.Tools),
+              'Brain:' + Boolean(window.VENNELA && window.VENNELA.Brain),
+              'Guard:' + Boolean(window.VENNELA && window.VENNELA.Guard),
+              'Memory:' + (typeof VennelaMemory !== 'undefined')
+            ].join(' | ');
+            showErr('APP.JS DID NOT ATTACH BUTTONS! Modules -> ' + loaded);
+          }
+        }, 1200);
+      });
+    })();
+  </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https://generativelanguage.googleapis.com https://api.elevenlabs.io https://geocoding-api.open-meteo.com https://api.open-meteo.com https://open.er-api.com https://api.coinbase.com https://api.rss2json.com https://en.wikipedia.org https://freedictionaryapi.com; img-src 'self' data: blob:; media-src 'self' blob: data:; object-src 'none'; base-uri 'none';" />
+  <title>V.E.N.N.E.L.A // J.A.R.V.I.S. HUD</title>
+  <style>
+    :root {
+      --bg:#01060c;
+      --panel:rgba(4,16,28,.86);
+      --amber:#00c8ff;
+      --gold:#7ef2ff;
+      --line:rgba(0,210,255,.38);
+      --dim:rgba(0,210,255,.15);
+      --txt:#e8fbff;
+      --mut:#5da6bf;
+      --err:#ff4d5a;
+      --ok:#52ffae;
+      --glow:rgba(0,200,255,.22);
+      --btn-grad:linear-gradient(180deg,#5eeeff,#00a6e6);
+      --btn-txt:#001622;
+    }
+    body[data-theme="gold"] {
+      --bg:#020100;
+      --panel:rgba(14,8,2,.86);
+      --amber:#ff8c1a;
+      --gold:#ffd27d;
+      --line:rgba(255,152,36,.38);
+      --dim:rgba(255,152,36,.15);
+      --txt:#fff3df;
+      --mut:#b8864c;
+      --glow:rgba(255,140,26,.22);
+      --btn-grad:linear-gradient(180deg,#ffb347,#ff7b00);
+      --btn-txt:#160800;
+    }
+    body[data-theme="blue"][data-mood="PLAYFUL"] { --amber:#00d4ff; --gold:#94f7ff; --line:rgba(0,220,255,.45); }
+    body[data-theme="blue"][data-mood="COMFORT"] { --amber:#3bb8e8; --gold:#b8ecff; --line:rgba(59,184,232,.36); }
+    body[data-theme="gold"][data-mood="PLAYFUL"] { --amber:#ff621a; --gold:#ffe082; --line:rgba(255,115,40,.42); }
+    body[data-theme="gold"][data-mood="COMFORT"] { --amber:#e69b48; --gold:#ffe8c8; --line:rgba(230,155,72,.38); }
+    body.proto-stealth { filter:brightness(.76) saturate(.72); }
+    body.proto-alert {
+      --amber:#ff3b30; --gold:#ff9f8e; --line:rgba(255,65,50,.58);
+      --dim:rgba(255,65,50,.18); --glow:rgba(255,59,48,.28);
+      --btn-grad:linear-gradient(180deg,#ff6b60,#d92218); --btn-txt:#fff;
+    }
+
+    * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+    html,body { min-height:100%; background:var(--bg); color:var(--txt); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; overflow-x:hidden; }
+    body {
+      background:
+        radial-gradient(circle at 50% 24%, var(--glow), transparent 56%),
+        repeating-linear-gradient(0deg, rgba(255,255,255,.012) 0px, rgba(255,255,255,.012) 1px, transparent 1px, transparent 4px),
+        linear-gradient(180deg, var(--bg), #000);
+      padding:9px;
+      transition:background .3s ease;
+    }
+    .wrap { max-width:660px; margin:0 auto; display:flex; flex-direction:column; gap:8px; }
+
+    .top {
+      border:1px solid var(--line);
+      background:linear-gradient(90deg, var(--dim), var(--panel) 55%, var(--dim));
+      padding:8px 10px;
+      display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;
+      position:relative;
+      box-shadow:0 0 18px rgba(0,0,0,.6), inset 0 0 16px var(--dim);
+    }
+    .top::after {
+      content:""; position:absolute; left:0; bottom:-2px; width:44%; height:2px;
+      background:var(--gold); box-shadow:0 0 12px var(--amber);
+    }
+    .brand {
+      font-size:.98rem; letter-spacing:.26em; font-weight:700;
+      color:var(--gold); text-shadow:0 0 14px var(--amber);
+    }
+    .acts { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+    .pill,.btn {
+      background:var(--dim); border:1px solid var(--line); color:var(--gold);
+      font-family:inherit; font-size:.64rem; letter-spacing:.08em;
+      padding:5px 8px; cursor:pointer; text-transform:uppercase;
+      transition:border-color .2s, box-shadow .2s, background .2s;
+    }
+    .pill:hover,.btn:hover { border-color:var(--gold); box-shadow:0 0 10px var(--dim); }
+    .pill.on,.btn.pri { background:var(--btn-grad); color:var(--btn-txt); font-weight:700; border-color:var(--gold); }
+    .btn.rec { background:rgba(255,60,30,.36); border-color:#ff6b4a; color:#fff; }
+    .btn.red { border-color:rgba(255,82,82,.55); color:var(--err); background:rgba(255,60,60,.1); }
+
+    .drawer { display:none; border:1px solid var(--line); background:var(--panel); padding:9px; flex-direction:column; gap:7px; }
+    .drawer.open { display:flex; }
+    .krow { display:grid; grid-template-columns:1fr auto; gap:6px; }
+    input,select,textarea {
+      background:rgba(2,8,14,.94); border:1px solid var(--line); color:var(--txt);
+      font-family:inherit; font-size:.8rem; padding:8px 9px; outline:none;
+    }
+    input:focus,select:focus,textarea:focus { border-color:var(--gold); box-shadow:0 0 12px var(--glow); }
+    .khint { display:flex; justify-content:space-between; align-items:center; font-size:.66rem; color:var(--mut); }
+
+    .tabs { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); background:var(--panel); }
+    .tabs button {
+      background:transparent; border:none; border-right:1px solid var(--line);
+      color:var(--mut); font-family:inherit; font-size:.7rem; font-weight:700;
+      letter-spacing:.14em; padding:8px; cursor:pointer;
+    }
+    .tabs button:last-child { border-right:none; }
+    .tabs button.on { background:var(--dim); color:var(--gold); border-bottom:2px solid var(--gold); }
+
+    .view { display:none; flex-direction:column; gap:8px; }
+    .view.on { display:flex; }
+
+    /* J.A.R.V.I.S. Holographic Stage */
+    .stage {
+      position:relative;
+      border:1px solid var(--line);
+      background:
+        radial-gradient(circle at 50% 50%, var(--glow), rgba(1,6,12,.96) 68%),
+        linear-gradient(90deg, rgba(255,255,255,.02) 1px, transparent 1px) 0 0 / 22px 22px,
+        linear-gradient(0deg, rgba(255,255,255,.02) 1px, transparent 1px) 0 0 / 22px 22px;
+      padding:14px 8px 34px;
+      display:flex; flex-direction:column; align-items:center;
+      overflow:hidden;
+      box-shadow:inset 0 0 36px rgba(0,0,0,.85);
+    }
+    .br { position:absolute; width:22px; height:22px; border-color:var(--gold); opacity:.72; pointer-events:none; }
+    .tl { top:7px; left:7px; border-top:1.5px solid; border-left:1.5px solid; }
+    .tr { top:7px; right:7px; border-top:1.5px solid; border-right:1.5px solid; }
+    .bl { bottom:7px; left:7px; border-bottom:1.5px solid; border-left:1.5px solid; }
+    .br2 { bottom:7px; right:7px; border-bottom:1.5px solid; border-right:1.5px solid; }
+
+    .hud-tag {
+      position:absolute; font-size:.55rem; letter-spacing:.14em; color:var(--mut);
+      pointer-events:none; text-transform:uppercase;
+    }
+    .hud-tl { top:11px; left:34px; }
+    .hud-tr { top:11px; right:34px; text-align:right; }
+
+    .rail-r {
+      position:absolute; right:11px; top:38px; bottom:58px; width:3px;
+      background:linear-gradient(180deg, transparent, var(--amber) 24%, var(--dim) 58%, var(--gold) 88%, transparent);
+      opacity:.75; pointer-events:none;
+    }
+    .beam-l {
+      position:absolute; left:0; top:32%; width:18%; height:2px;
+      background:linear-gradient(90deg, var(--gold), transparent);
+      opacity:.65; pointer-events:none;
+    }
+
+    .core-wrap {
+      position:relative;
+      width:min(82vw,305px);
+      height:min(82vw,305px);
+      display:flex; align-items:center; justify-content:center;
+    }
+    #jarvisCore {
+      width:100%; height:100%; display:block; pointer-events:none;
+    }
+    #neuralCore {
+      position:absolute; inset:0; width:100%; height:100%;
+      opacity:0; cursor:pointer; z-index:5;
+    }
+
+    .readout {
+      position:absolute; bottom:9px; left:13px;
+      font-size:.63rem; letter-spacing:.15em; color:var(--gold);
+      text-shadow:0 0 10px var(--amber);
+    }
+    .gyro-wrap {
+      position:absolute; right:10px; bottom:7px; width:48px; height:48px; pointer-events:none;
+    }
+    #jarvisGyro { width:100%; height:100%; display:block; }
+    #miniGyro { position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none; }
+
+    .meter {
+      height:4px;
+      background:linear-gradient(90deg, var(--amber), var(--gold) 38%, var(--dim) 40%, var(--amber));
+      border:1px solid var(--dim);
+      box-shadow:0 0 10px var(--dim);
+    }
+
+    .feed {
+      border:1px solid var(--line); background:var(--panel); padding:9px;
+      min-height:150px; max-height:265px; overflow-y:auto;
+      display:flex; flex-direction:column; gap:7px;
+    }
+    .entry { padding:8px 9px; border-left:2px solid var(--amber); background:var(--dim); }
+    .entry.user { border-left-color:#c9d8e0; background:rgba(255,255,255,.04); }
+    .meta { font-size:.6rem; letter-spacing:.12em; color:var(--mut); margin-bottom:4px; }
+    .raw { white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:.81rem; line-height:1.45; }
+    .mimg { max-width:190px; max-height:140px; border:1px solid var(--line); margin-top:6px; display:block; }
+    .cbox { margin-top:6px; border:1px solid var(--line); background:rgba(2,7,12,.95); }
+    .chd { display:flex; justify-content:space-between; align-items:center; padding:3px 7px; border-bottom:1px solid var(--dim); font-size:.6rem; color:var(--gold); }
+    .cbox pre { padding:8px; overflow-x:auto; font-size:.73rem; line-height:1.4; color:var(--txt); max-height:210px; }
+
+    .comp { border:1px solid var(--line); background:var(--panel); padding:9px; display:flex; flex-direction:column; gap:7px; }
+    #attBar { display:none; justify-content:space-between; align-items:center; padding:4px 7px; border:1px solid var(--ok); color:var(--ok); font-size:.68rem; }
+    textarea { width:100%; min-height:50px; max-height:110px; resize:none; }
+    .cgrid { display:grid; grid-template-columns:1.4fr 1fr 1fr 1fr; gap:6px; }
+
+    .box { border:1px solid var(--line); background:var(--panel); padding:9px; display:flex; flex-direction:column; gap:6px; }
+    .bhd { font-size:.68rem; letter-spacing:.14em; color:var(--gold); border-bottom:1px solid var(--dim); padding-bottom:4px; display:flex; justify-content:space-between; }
+    .trow { display:flex; justify-content:space-between; font-size:.73rem; border-bottom:1px dashed var(--dim); padding-bottom:3px; }
+    .trow span:first-child { color:var(--mut); }
+    .litem { display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:.74rem; border:1px solid var(--dim); padding:5px 7px; background:var(--dim); word-break:break-word; }
+
+    .modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:99; align-items:center; justify-content:center; padding:12px; }
+    .modal.open { display:flex; }
+    .mcard { width:100%; max-width:440px; border:1px solid var(--gold); background:#020912; padding:10px; display:flex; flex-direction:column; gap:8px; }
+    #camVid { width:100%; border:1px solid var(--line); background:#000; }
+  </style>
+</head>
+<body data-mood="PLAYFUL" data-theme="blue">
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">V.E.N.N.E.L.A</div>
+      <div class="acts">
+        <span class="pill" id="protoBadge">NORMAL</span>
+        <button class="pill" id="moodBadge" type="button">PLAYFUL</button>
+        <button class="pill" id="themeBtn" type="button">HUD: BLUE</button>
+        <button class="pill" id="wakeBtn" type="button">AUTO: OFF</button>
+        <button class="pill" id="keyBtn" type="button">KEY: UNSET</button>
+      </div>
+    </header>
+
+    <section class="drawer" id="keyDrawer">
+      <div class="krow">
+        <input id="apiKey" type="password" placeholder="Paste Gemini API Key (saved locally)" autocomplete="off" />
+        <select id="modelSel"></select>
+      </div>
+      <div class="krow">
+        <input id="elKey" type="password" placeholder="Optional: ElevenLabs API Key (for ultra-real voice)" autocomplete="off" />
+        <select id="voiceEngineSel">
+          <option value="auto">Auto: Eleven → Gemini</option>
+          <option value="gemini">Gemini Only</option>
+          <option value="eleven">ElevenLabs Only</option>
+          <option value="device">Device (Instant)</option>
+        </select>
+      </div>
+      <div class="krow">
+        <select id="elVoiceSel">
+          <option value="g7LVvkPWALzPxOQbF6OE">ElevenLabs: Jade (Upbeat &amp; Natural)</option>
+          <option value="OZ0L6eISlOejga3XjDFt">ElevenLabs: Talia (Warm &amp; Soft)</option>
+          <option value="QtY3JBOUKEB5xzrRfOKc">ElevenLabs: Maisie (Friendly &amp; Sweet)</option>
+          <option value="WQP7cQUF5aAS6Axh5yaa">ElevenLabs: Elara (Crisp &amp; Expressive)</option>
+          <option value="BFd5oBc2DDna33pSi4Gf">ElevenLabs: Alicia (Clear &amp; Smooth)</option>
+          <option value="custom">Custom ElevenLabs Voice ID...</option>
+        </select>
+        <input id="elCustomVoice" type="text" placeholder="Paste Voice ID (optional)" autocomplete="off" style="display:none;" />
+      </div>
+      <div class="krow">
+        <select id="geminiVoiceSel" style="width:100%;">
+          <option value="Leda">Gemini Voice: Leda (Youthful &amp; Lively — Default)</option>
+          <option value="Aoede">Gemini Voice: Aoede (Warm &amp; Expressive)</option>
+          <option value="Sulafat">Gemini Voice: Sulafat (Soft &amp; Affectionate)</option>
+          <option value="Zephyr">Gemini Voice: Zephyr (Bright &amp; Cheerful)</option>
+          <option value="Callirrhoe">Gemini Voice: Callirrhoe (Easy-going &amp; Sweet)</option>
+          <option value="Kore">Gemini Voice: Kore (Clear &amp; Confident)</option>
+        </select>
+      </div>
+      <div class="krow">
+        <select id="sysVoiceSel" style="width:100%;"><option value="">Fallback voice: Auto (best match)</option></select>
+      </div>
+      <div class="khint">
+        <span id="keyMsg">Stored privately on this device</span>
+        <button class="pill on" id="saveKeyBtn" type="button">SAVE &amp; HIDE</button>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab-btn on" data-tab="hud" type="button">NEURAL HUD</button>
+      <button class="tab-btn" data-tab="ops" type="button">MEMORY &amp; OPS</button>
+    </nav>
+
+    <div class="view on" id="view-hud">
+      <section class="stage">
+        <div class="br tl"></div><div class="br tr"></div><div class="br bl"></div><div class="br br2"></div>
+        <div class="hud-tag hud-tl" id="hudLeft">MK-VII MATRIX // V12</div>
+        <div class="hud-tag hud-tr" id="hudRight">ARC: 99.8%</div>
+        <div class="rail-r"></div><div class="beam-l"></div>
+
+        <div class="core-wrap">
+          <canvas id="jarvisCore"></canvas>
+          <canvas id="neuralCore" title="Tap core to speak"></canvas>
+        </div>
+
+        <div class="readout" id="coreStatus">MATRIX ONLINE // STANDBY</div>
+        <div class="gyro-wrap">
+          <canvas id="jarvisGyro" width="96" height="96"></canvas>
+          <canvas id="miniGyro" width="92" height="92"></canvas>
+        </div>
+      </section>
+      <div class="meter"></div>
+
+      <main class="feed" id="feed">
+        <div class="entry">
+          <div class="meta">VENNELA // SYSTEM BOOT</div>
+          <pre class="raw">Vennela online. Tap KEY at the top to save your Gemini API key, then message me or tap the neural core to talk.</pre>
+        </div>
+      </main>
+      <section class="comp">
+        <div id="attBar"><span id="attLbl">Image ready</span><button class="btn red" id="rmAtt" type="button">X</button></div>
+        <textarea id="prompt" placeholder="Message Vennela..."></textarea>
+        <div class="cgrid">
+          <button class="btn pri" id="sendBtn" type="button">SEND</button>
+          <button class="btn" id="micBtn" type="button">MIC</button>
+          <button class="btn" id="voiceBtn" type="button">VOICE</button>
+          <button class="btn" id="muteBtn" type="button">MUTE</button>
+          <button class="btn" id="imgBtn" type="button">IMAGE</button>
+          <button class="btn" id="camBtn" type="button">SCAN</button>
+          <button class="btn" id="enrollVoiceBtn" type="button">ENROLL VOICE</button>
+          <button class="btn red" id="clearVoiceBtn" type="button">FORGET VOICE</button>
+          <button class="btn red" id="clrBtn" type="button">CLEAR</button>
+        </div>
+        <input id="imgInp" type="file" accept="image/*" hidden />
+      </section>
+    </div>
+
+    <div class="view" id="view-ops">
+      <section class="box">
+        <div class="bhd"><span>LIVE TELEMETRY</span><span id="tModel">STANDBY</span></div>
+        <div class="trow"><span>TIME</span><span id="tTime">--:--:--</span></div>
+        <div class="trow"><span>NETWORK</span><span id="tNet">ONLINE</span></div>
+        <div class="trow"><span>BATTERY</span><span id="tBat">N/A</span></div>
+        <div class="trow"><span>SPEED</span><span id="tLat">-- ms</span></div>
+      </section>
+      <section class="box"><div class="bhd"><span>LONG-TERM MEMORY</span><span id="memCnt">0</span></div><div id="memList"></div></section>
+      <section class="box"><div class="bhd"><span>TASKS</span><span id="taskCnt">0</span></div><div id="taskList"></div></section>
+      <section class="box"><div class="bhd"><span>TIMERS</span><span id="tmCnt">0</span></div><div id="tmList"></div></section>
+      <section class="box"><div class="bhd"><span>NOTES</span><span id="ntCnt">0</span></div><div id="ntList"></div></section>
+      <section class="box"><div class="bhd"><span>TOOL LOG</span></div><div id="tLog"><div class="litem">Awaiting tool calls...</div></div></section>
+    </div>
+  </div>
+
+  <div class="modal" id="camMod">
+    <div class="mcard">
+      <div class="bhd"><span>OPTICAL SCANNER</span><button class="btn red" id="camCls" type="button">X</button></div>
+      <video id="camVid" autoplay playsinline></video>
+      <button class="btn pri" id="camCap" type="button">CAPTURE FRAME</button>
+    </div>
+  </div>
+
+  <!-- J.A.R.V.I.S. Holographic Matrix Renderer -->
+  <script>
+    (function () {
+      const body = document.body;
+      const themeBtn = document.getElementById('themeBtn');
+      const statusEl = document.getElementById('coreStatus');
+      const hudRight = document.getElementById('hudRight');
+      const coreCanvas = document.getElementById('jarvisCore');
+      const gyroCanvas = document.getElementById('jarvisGyro');
+      if (!coreCanvas || !gyroCanvas) return;
+
+      const ctx = coreCanvas.getContext('2d');
+      const gtx = gyroCanvas.getContext('2d');
+
+      const savedTheme = localStorage.getItem('vennela_hud_theme') || 'blue';
+      function applyTheme(mode) {
+        body.setAttribute('data-theme', mode);
+        if (themeBtn) themeBtn.textContent = mode === 'blue' ? 'HUD: BLUE' : 'HUD: GOLD';
+        localStorage.setItem('vennela_hud_theme', mode);
+      }
+      applyTheme(savedTheme);
+      if (themeBtn) {
+        themeBtn.addEventListener('click', () => {
+          applyTheme(body.getAttribute('data-theme') === 'blue' ? 'gold' : 'blue');
+        });
+      }
+
+      let modeState = 'STANDBY';
+      function syncState() {
+        const txt = (statusEl ? statusEl.textContent : '').toUpperCase();
+        if (txt.includes('LISTEN') || txt.includes('MIC') || txt.includes('REC')) modeState = 'LISTENING';
+        else if (txt.includes('THINK') || txt.includes('PROC') || txt.includes('SCAN') || txt.includes('LOAD')) modeState = 'THINKING';
+        else if (txt.includes('SPEAK') || txt.includes('VOICE') || txt.includes('TALK')) modeState = 'SPEAKING';
+        else modeState = 'STANDBY';
+      }
+      if (statusEl) {
+        new MutationObserver(syncState).observe(statusEl, { childList: true, characterData: true, subtree: true });
+      }
+      syncState();
+
+      const NODE_COUNT = 46;
+      const nodes = [];
+      const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+      for (let i = 0; i < NODE_COUNT; i++) {
+        const y = 1 - (i / (NODE_COUNT - 1)) * 2;
+        const r = Math.sqrt(1 - y * y);
+        const theta = goldenAngle * i;
+        nodes.push({ x: Math.cos(theta) * r, y, z: Math.sin(theta) * r });
+      }
+      const edges = [];
+      for (let i = 0; i < NODE_COUNT; i++) {
+        for (let j = i + 1; j < NODE_COUNT; j++) {
+          const dx = nodes[i].x - nodes[j].x;
+          const dy = nodes[i].y - nodes[j].y;
+          const dz = nodes[i].z - nodes[j].z;
+          if (dx * dx + dy * dy + dz * dz < 0.46) edges.push([i, j]);
+        }
+      }
+
+      let size = 300;
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = coreCanvas.getBoundingClientRect();
+        size = Math.max(220, Math.floor(rect.width || 295));
+        coreCanvas.width = size * dpr;
+        coreCanvas.height = size * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        gyroCanvas.width = 96;
+        gyroCanvas.height = 96;
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      function getPalette() {
+        if (body.classList.contains('proto-alert')) {
+          return { main: '255,59,48', bright: '255,170,158', deep: '140,18,14' };
+        }
+        if (body.getAttribute('data-theme') === 'gold') {
+          return { main: '255,148,28', bright: '255,222,140', deep: '130,58,4' };
+        }
+        return { main: '0,206,255', bright: '165,246,255', deep: '0,88,145' };
+      }
+
+      function drawArc(cx, cy, r, start, end, width, color, dash) {
+        ctx.save();
+        ctx.beginPath();
+        if (dash) ctx.setLineDash(dash);
+        ctx.arc(cx, cy, r, start, end);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      let t = 0;
+      let energy = 0.25;
+      let frameCount = 0;
+
+      function render() {
+        requestAnimationFrame(render);
+        if (document.hidden) return;
+
+        const targetEnergy =
+          modeState === 'SPEAKING' ? 1.0 :
+          modeState === 'LISTENING' ? 0.85 :
+          modeState === 'THINKING' ? 0.72 : 0.22;
+        energy += (targetEnergy - energy) * 0.08;
+
+        const speed = 0.011 + energy * 0.028;
+        t += speed;
+        frameCount++;
+
+        if (hudRight && frameCount % 25 === 0) {
+          const pct = (98.4 + Math.sin(t * 2) * 1.4).toFixed(1);
+          hudRight.textContent = modeState === 'STANDBY' ? `ARC: ${pct}%` : `${modeState} // ${pct}%`;
+        }
+
+        const pal = getPalette();
+        const cx = size / 2;
+        const cy = size / 2;
+        const R = size * 0.455;
+
+        ctx.clearRect(0, 0, size, size);
+
+        const bgGrad = ctx.createRadialGradient(cx, cy, R * 0.04, cx, cy, R * 1.05);
+        bgGrad.addColorStop(0, `rgba(${pal.bright}, ${0.22 + energy * 0.14})`);
+        bgGrad.addColorStop(0.42, `rgba(${pal.main}, ${0.11 + energy * 0.07})`);
+        bgGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = bgGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(${pal.main}, 0.14)`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - R * 1.04, cy); ctx.lineTo(cx + R * 1.04, cy);
+        ctx.moveTo(cx, cy - R * 1.04); ctx.lineTo(cx, cy + R * 1.04);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(t * 0.16);
+        for (let i = 0; i < 72; i++) {
+          const a = (i / 72) * Math.PI * 2;
+          const major = i % 6 === 0;
+          const r1 = R * (major ? 0.91 : 0.945);
+          const r2 = R * 0.99;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+          ctx.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
+          ctx.strokeStyle = `rgba(${major ? pal.bright : pal.main}, ${major ? 0.72 : 0.3})`;
+          ctx.lineWidth = major ? 1.5 : 0.8;
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const a1 = t * 0.55;
+        drawArc(cx, cy, R * 0.86, a1, a1 + 1.25, 2.4, `rgba(${pal.main}, 0.8)`);
+        drawArc(cx, cy, R * 0.86, a1 + 1.85, a1 + 2.55, 1.4, `rgba(${pal.bright}, 0.65)`);
+        drawArc(cx, cy, R * 0.86, a1 + 3.2, a1 + 4.8, 2.4, `rgba(${pal.main}, 0.75)`);
+        drawArc(cx, cy, R * 0.86, a1 + 5.15, a1 + 5.75, 1.2, `rgba(${pal.bright}, 0.5)`);
+
+        const a2 = -t * 0.82;
+        drawArc(cx, cy, R * 0.77, a2, a2 + Math.PI * 2, 1.1, `rgba(${pal.main}, 0.42)`, [6, 8]);
+        for (let k = 0; k < 3; k++) {
+          const ka = a2 + (k * Math.PI * 2) / 3;
+          drawArc(cx, cy, R * 0.79, ka - 0.16, ka + 0.16, 3.2, `rgba(${pal.bright}, 0.9)`);
+        }
+
+        const sweepA = t * 1.4;
+        for (let s = 0; s < 10; s++) {
+          const frac = s / 10;
+          drawArc(
+            cx, cy, R * 0.66,
+            sweepA - frac * 0.75, sweepA - (frac - 0.1) * 0.75,
+            R * 0.16,
+            `rgba(${pal.main}, ${(1 - frac) * 0.08})`
+          );
+        }
+
+        const bars = 48;
+        for (let i = 0; i < bars; i++) {
+          const ba = (i / bars) * Math.PI * 2 + t * 0.25;
+          const wave = Math.abs(Math.sin(t * 4.5 + i * 0.55) * Math.cos(t * 2.2 - i * 0.35));
+          const len = (3 + wave * (5 + energy * 17));
+          const rIn = R * 0.61;
+          const rOut = rIn + len;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ba) * rIn, cy + Math.sin(ba) * rIn);
+          ctx.lineTo(cx + Math.cos(ba) * rOut, cy + Math.sin(ba) * rOut);
+          ctx.strokeStyle = `rgba(${pal.bright}, ${0.32 + wave * 0.55})`;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+
+        const coils = 10;
+        const coilRot = t * 0.4;
+        for (let c = 0; c < coils; c++) {
+          const ca = coilRot + (c * Math.PI * 2) / coils;
+          drawArc(cx, cy, R * 0.53, ca, ca + 0.42, 3.4, `rgba(${pal.main}, 0.85)`);
+        }
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        for (let o = 0; o < 2; o++) {
+          ctx.save();
+          ctx.rotate(t * (o === 0 ? 0.65 : -0.5) + o * 1.1);
+          ctx.scale(1, 0.36 + Math.sin(t + o) * 0.12);
+          ctx.beginPath();
+          ctx.arc(0, 0, R * (0.47 + o * 0.05), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${pal.bright}, 0.55)`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        const sphereR = R * (0.41 + Math.sin(t * 3) * 0.014 * (1 + energy));
+        const rotY = t * 0.9;
+        const rotX = Math.sin(t * 0.45) * 0.55;
+        const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+        const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+
+        const proj = new Array(NODE_COUNT);
+        for (let i = 0; i < NODE_COUNT; i++) {
+          const n = nodes[i];
+          const x1 = n.x * cosY - n.z * sinY;
+          const z1 = n.x * sinY + n.z * cosY;
+          const y2 = n.y * cosX - z1 * sinX;
+          const z2 = n.y * sinX + z1 * cosX;
+          const scale = 2.4 / (2.4 - z2 * 0.72);
+          proj[i] = { x: cx + x1 * sphereR * scale, y: cy + y2 * sphereR * scale, z: z2, s: scale };
+        }
+
+        for (let e = 0; e < edges.length; e++) {
+          const p1 = proj[edges[e][0]];
+          const p2 = proj[edges[e][1]];
+          const depth = ((p1.z + p2.z) * 0.5 + 1) * 0.5;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.strokeStyle = `rgba(${pal.main}, ${0.12 + depth * 0.58})`;
+          ctx.lineWidth = 0.65 + depth * 0.7;
+          ctx.stroke();
+        }
+
+        for (let i = 0; i < NODE_COUNT; i++) {
+          const p = proj[i];
+          const depth = (p.z + 1) * 0.5;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, (1.1 + depth * 1.9) * p.s * 0.85, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${pal.bright}, ${0.28 + depth * 0.72})`;
+          ctx.fill();
+        }
+
+        const pulse = 0.88 + Math.sin(t * 5) * (0.08 + energy * 0.12);
+        const coreGrad = ctx.createRadialGradient(cx, cy, 1, cx, cy, R * 0.26 * pulse);
+        coreGrad.addColorStop(0, '#ffffff');
+        coreGrad.addColorStop(0.24, `rgba(${pal.bright}, 0.95)`);
+        coreGrad.addColorStop(0.58, `rgba(${pal.main}, 0.42)`);
+        coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 0.26 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pure concentric reactor rings (no letter/V symbol)
+        const rA = t * 1.35;
+        drawArc(cx, cy, R * 0.24 * pulse, rA, rA + Math.PI * 0.65, 2.2, `rgba(${pal.bright}, 0.9)`);
+        drawArc(cx, cy, R * 0.24 * pulse, rA + Math.PI, rA + Math.PI * 1.65, 2.2, `rgba(${pal.bright}, 0.9)`);
+        drawArc(cx, cy, R * 0.16 * pulse, -rA * 1.4, -rA * 1.4 + Math.PI * 1.35, 1.5, `rgba(255,255,255,0.85)`, [4, 5]);
+
+        gtx.clearRect(0, 0, 96, 96);
+        gtx.save();
+        gtx.translate(48, 48);
+        gtx.strokeStyle = `rgba(${pal.main}, 0.45)`;
+        gtx.lineWidth = 1.5;
+        gtx.beginPath(); gtx.arc(0, 0, 40, 0, Math.PI * 2); gtx.stroke();
+
+        gtx.save();
+        gtx.rotate(t * 1.2);
+        gtx.scale(1, Math.max(0.2, Math.abs(Math.cos(t * 0.9))));
+        gtx.strokeStyle = `rgba(${pal.bright}, 0.85)`;
+        gtx.beginPath(); gtx.arc(0, 0, 32, 0, Math.PI * 2); gtx.stroke();
+        gtx.restore();
+
+        gtx.save();
+        gtx.rotate(-t * 1.5);
+        gtx.scale(Math.max(0.2, Math.abs(Math.sin(t * 0.8))), 1);
+        gtx.strokeStyle = `rgba(${pal.main}, 0.78)`;
+        gtx.beginPath(); gtx.arc(0, 0, 26, 0, Math.PI * 2); gtx.stroke();
+        gtx.restore();
+
+        gtx.fillStyle = `rgba(${pal.bright}, 0.95)`;
+        gtx.beginPath(); gtx.arc(0, 0, 3.5, 0, Math.PI * 2); gtx.fill();
+        gtx.restore();
+      }
+
+      requestAnimationFrame(render);
+    })();
+  </script>
+
+  <script src="persona.js?v=12"></script>
+  <script src="tools.js?v=12"></script>
+  <script src="brain.js?v=12"></script>
+  <script src="memory.js?v=12"></script>
+  <script src="guard.js?v=12"></script>
+  <script src="app.js?v=12"></script>
+</body>
+</html>
