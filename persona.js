@@ -162,4 +162,3 @@ window.VENNELA.Persona = {
     return parts.join("\n");
   }
 };
-```
