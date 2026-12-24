@@ -1,4 +1,3 @@
-```javascript
 /**
  * ============================================================================
  * Vennela Persona Module (persona.js)
@@ -59,13 +58,14 @@ window.VENNELA.Persona = {
         .replace(/`([^`\n]+)`/g, "$1")
         .replace(/^#{1,6}\s+/gm, "")
         .replace(/^\s*[-*•]\s+/gm, "")
-        // Strip ellipses, dashes, repeated punctuation, and emojis so TTS stops adding awkward gaps
-        .replace(/\.{2,}|…+/g, " ")
-        .replace(/[—–]+|--+/g, " ")
+        // Strip ellipses, dashes, repeated punctuation, and emojis safely (ES5/ES6 compatible, preserves Telugu)
+        .replace(/\.{2,}|\u2026+/g, " ")
+        .replace(/[\u2013\u2014]+|\s+--\s+/g, " ")
         .replace(/!{2,}/g, "!")
         .replace(/\?{2,}/g, "?")
         .replace(/,{2,}/g, ",")
-        .replace(/\p{Extended_Pictographic}/gu, "")
+        .replace(/[\uD83C-\uDBFF][\uDC00-\uDFFF]/g, "")
+        .replace(/[\u2600-\u27BF\uFE0F]/g, "")
         .replace(/[ \t]{2,}/g, " ")
         .replace(/\s+([,.!?])/g, "$1")
         .replace(/\n{3,}/g, "\n\n")
