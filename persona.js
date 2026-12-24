@@ -1,6 +1,3 @@
-// Vennela Persona Module (persona.js)
-// Clean build with zero asterisk characters, early-20s bestie energy, and smooth voice flow.
-
 window.VENNELA = window.VENNELA || {};
 
 window.VENNELA.Persona = {
